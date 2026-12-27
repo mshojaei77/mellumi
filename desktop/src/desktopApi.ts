@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { decodeDesktopEvent, type DesktopEvent, type ProviderStatus } from "./desktopProtocol";
+import type { TaskSchedule } from "./taskSchedule";
 
 export interface Conversation {
   id: string;
@@ -392,6 +393,27 @@ export async function listTasks(): Promise<DesktopTask[]> {
   return result.tasks.map(parseTask);
 }
 
+export async function createTask(
+  prompt: string,
+  schedule: TaskSchedule,
+  requiresApproval: boolean,
+): Promise<DesktopTask> {
+  const result = record(
+    await rpc<unknown>("task.create", {
+      prompt,
+      schedule,
+      requires_approval: requiresApproval,
+    }),
+    "task creation",
+  );
+  const taskId = requiredString(result, "task_id", "task creation");
+  const task = parseTask(result.task);
+  if (task.id !== taskId) {
+    throw new Error("The backend returned an invalid task creation response.");
+  }
+  return task;
+}
+
 export async function getTask(taskId: string): Promise<DesktopTask> {
   const result = record(await rpc<unknown>("task.get", { task_id: taskId }), "task details");
   return parseTask(result.task);
@@ -433,6 +455,28 @@ function parseTask(item: unknown): DesktopTask {
     last_result: nullableString("last_result"),
     schedule: value.schedule,
   };
+}
+
+export async function approveTask(taskId: string): Promise<boolean> {
+  const result = record(
+    await rpc<unknown>("task.approve", { task_id: taskId }),
+    "task approval",
+  );
+  if (typeof result.approved !== "boolean") {
+    throw new Error("The backend returned an invalid task approval response.");
+  }
+  return result.approved;
+}
+
+export async function rejectTask(taskId: string): Promise<boolean> {
+  const result = record(
+    await rpc<unknown>("task.reject", { task_id: taskId }),
+    "task rejection",
+  );
+  if (typeof result.rejected !== "boolean") {
+    throw new Error("The backend returned an invalid task rejection response.");
+  }
+  return result.rejected;
 }
 
 export async function cancelTask(taskId: string): Promise<boolean> {

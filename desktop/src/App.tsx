@@ -1,9 +1,11 @@
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 import {
+  approveTask,
   cancelChat,
   cancelTask,
   checkBackend,
   createConversation,
+  createTask,
   deleteProviderCredential,
   deleteConversation,
   getProviderStatus,
@@ -14,6 +16,7 @@ import {
   loadIntegrationConnections,
   loadMessages,
   renameConversation,
+  rejectTask,
   saveProviderCredential,
   sendChat,
   subscribeToDesktopEvents,
@@ -25,6 +28,7 @@ import {
   type IntegrationCatalogItem,
   type IntegrationConnection,
 } from "./desktopApi";
+import type { TaskSchedule } from "./taskSchedule";
 import {
   chatDeltaDisposition,
   decodeChatDelta,
@@ -83,6 +87,8 @@ function App() {
   const [tasksLoading, setTasksLoading] = createSignal(false);
   const [tasksError, setTasksError] = createSignal("");
   const [cancellingTaskId, setCancellingTaskId] = createSignal<string>();
+  const [taskActionId, setTaskActionId] = createSignal<string>();
+  const [creatingTask, setCreatingTask] = createSignal(false);
   const [integrationCatalog, setIntegrationCatalog] = createSignal<IntegrationCatalogItem[]>([]);
   const [integrationConnections, setIntegrationConnections] =
     createSignal<IntegrationConnection[]>([]);
@@ -103,6 +109,8 @@ function App() {
   let newConversationButton: HTMLButtonElement | undefined;
   let previousHistoryOpen = mobileHistoryOpen();
   let activitySequence = 0;
+  let taskRefreshInProgress = false;
+  let previousTaskStates = new Map<string, string>();
 
   const readiness = () => {
     const status = providerStatus();
@@ -161,19 +169,39 @@ function App() {
 
   createEffect(() => {
     const view = activeView();
-    if (view === "tasks") void refreshTasks();
+    if (view === "tasks") {
+      void refreshTasks();
+      const interval = window.setInterval(() => void refreshTasks(), 5_000);
+      onCleanup(() => window.clearInterval(interval));
+    }
     if (view === "integrations") void refreshIntegrations();
   });
 
   async function refreshTasks(): Promise<void> {
+    if (taskRefreshInProgress) return;
+    taskRefreshInProgress = true;
     setTasksLoading(true);
     setTasksError("");
     try {
       const currentTasks = await listTasks();
-      if (!disposed) setTasks(currentTasks);
+      if (!disposed) {
+        for (const task of currentTasks) {
+          const previousState = previousTaskStates.get(task.id);
+          if (previousState !== undefined && previousState !== task.state) {
+            if (task.state === "completed") recordActivity("Scheduled task completed");
+            else if (task.state === "failed") recordActivity("Scheduled task failed");
+            else if (task.state === "waiting_approval") {
+              recordActivity("Scheduled task needs approval");
+            }
+          }
+        }
+        previousTaskStates = new Map(currentTasks.map((task) => [task.id, task.state]));
+        setTasks(currentTasks);
+      }
     } catch (failure) {
       if (!disposed) setTasksError(`Could not load tasks: ${errorText(failure)}`);
     } finally {
+      taskRefreshInProgress = false;
       if (!disposed) setTasksLoading(false);
     }
   }
@@ -538,8 +566,60 @@ function App() {
     }
   }
 
+  async function createSavedTask(
+    prompt: string,
+    schedule: TaskSchedule,
+    requiresApproval: boolean,
+  ): Promise<boolean> {
+    if (creatingTask() || !taskEngineActive()) return false;
+    setCreatingTask(true);
+    setTasksError("");
+    try {
+      const created = await createTask(prompt, schedule, requiresApproval);
+      if (disposed) return false;
+      previousTaskStates.set(created.id, created.state);
+      recordActivity(
+        requiresApproval ? "Scheduled task created for approval" : "Scheduled task created",
+      );
+      await refreshTasks();
+      return true;
+    } catch (failure) {
+      if (!disposed) setTasksError(`Could not create this task: ${errorText(failure)}`);
+      return false;
+    } finally {
+      if (!disposed) setCreatingTask(false);
+    }
+  }
+
+  async function reviewSavedTask(
+    taskId: string,
+    decision: "approve" | "reject",
+  ): Promise<void> {
+    if (taskActionId()) return;
+    setTaskActionId(taskId);
+    setTasksError("");
+    try {
+      const changed =
+        decision === "approve" ? await approveTask(taskId) : await rejectTask(taskId);
+      if (!changed) throw new Error("The task is no longer waiting for approval.");
+      if (!disposed) {
+        recordActivity(
+          decision === "approve" ? "Scheduled task approved" : "Scheduled task rejected",
+        );
+      }
+      await refreshTasks();
+    } catch (failure) {
+      if (!disposed) {
+        setTasksError(`Could not ${decision} this task: ${errorText(failure)}`);
+      }
+    } finally {
+      if (!disposed) setTaskActionId(undefined);
+    }
+  }
+
   async function cancelSavedTask(taskId: string): Promise<void> {
-    if (cancellingTaskId()) return;
+    if (taskActionId()) return;
+    setTaskActionId(taskId);
     setCancellingTaskId(taskId);
     setTasksError("");
     try {
@@ -550,7 +630,10 @@ function App() {
     } catch (failure) {
       if (!disposed) setTasksError(`Could not cancel this task: ${errorText(failure)}`);
     } finally {
-      if (!disposed) setCancellingTaskId(undefined);
+      if (!disposed) {
+        setCancellingTaskId(undefined);
+        setTaskActionId(undefined);
+      }
     }
   }
 
@@ -1001,7 +1084,12 @@ function App() {
             loading={tasksLoading()}
             error={tasksError()}
             cancellingId={cancellingTaskId()}
+            actingId={taskActionId()}
+            creating={creatingTask()}
             onRefresh={() => void refreshTasks()}
+            onCreate={createSavedTask}
+            onApprove={(taskId) => void reviewSavedTask(taskId, "approve")}
+            onReject={(taskId) => void reviewSavedTask(taskId, "reject")}
             onCancel={(taskId) => void cancelSavedTask(taskId)}
           />
         </Show>

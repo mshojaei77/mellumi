@@ -6,6 +6,12 @@ import type {
   IntegrationConnection,
 } from "../desktopApi";
 import type { ProviderStatus } from "../desktopProtocol";
+import {
+  buildTaskSchedule,
+  localDateTimeValue,
+  type TaskSchedule,
+  type TaskScheduleDraft,
+} from "../taskSchedule";
 
 export interface ActivityEntry {
   id: number;
@@ -19,8 +25,216 @@ interface TaskWorkspaceProps {
   loading: boolean;
   error: string;
   cancellingId?: string;
+  actingId?: string;
+  creating: boolean;
   onRefresh: () => void;
+  onCreate: (
+    prompt: string,
+    schedule: TaskSchedule,
+    requiresApproval: boolean,
+  ) => Promise<boolean>;
+  onApprove: (taskId: string) => void;
+  onReject: (taskId: string) => void;
   onCancel: (taskId: string) => void;
+}
+
+type ScheduleKind = TaskScheduleDraft["kind"];
+
+function defaultScheduleTime(): string {
+  const nextMinute = new Date(Math.ceil((Date.now() + 60_000) / 60_000) * 60_000);
+  return localDateTimeValue(nextMinute);
+}
+
+function localTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+function TaskCreateForm(props: Pick<TaskWorkspaceProps, "creating" | "onCreate"> & { disabled: boolean }) {
+  const [prompt, setPrompt] = createSignal("");
+  const [kind, setKind] = createSignal<ScheduleKind>("once");
+  const [runAt, setRunAt] = createSignal(defaultScheduleTime());
+  const [intervalMinutes, setIntervalMinutes] = createSignal("60");
+  const [recurringAt, setRecurringAt] = createSignal("09:00");
+  const [weekday, setWeekday] = createSignal("0");
+  const [until, setUntil] = createSignal("");
+  const [requiresApproval, setRequiresApproval] = createSignal(false);
+  const [formError, setFormError] = createSignal("");
+
+  async function submit(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (props.disabled || props.creating) return;
+    setFormError("");
+    try {
+      let schedule: TaskScheduleDraft;
+      if (kind() === "once") {
+        schedule = { kind: "once", atLocal: runAt() };
+      } else if (kind() === "interval") {
+        schedule = {
+          kind: "interval",
+          intervalMinutes: intervalMinutes(),
+          untilLocal: until(),
+        };
+      } else if (kind() === "daily") {
+        schedule = {
+          kind: "daily",
+          at: recurringAt(),
+          timezone: localTimeZone(),
+          untilLocal: until(),
+        };
+      } else {
+        schedule = {
+          kind: "weekly",
+          at: recurringAt(),
+          weekday: Number(weekday()),
+          timezone: localTimeZone(),
+          untilLocal: until(),
+        };
+      }
+      const validatedSchedule = buildTaskSchedule(schedule);
+      const created = await props.onCreate(
+        prompt().trim(),
+        validatedSchedule,
+        requiresApproval(),
+      );
+      if (created) setPrompt("");
+    } catch (failure) {
+      setFormError(
+        failure instanceof Error ? failure.message : "The task schedule is invalid.",
+      );
+    }
+  }
+
+  return (
+    <form class="task-create-form" onSubmit={(event) => void submit(event)}>
+      <label class="task-prompt-field" for="task-prompt">
+        <span>What should ReActor do?</span>
+        <textarea
+          id="task-prompt"
+          rows="3"
+          maxlength="32768"
+          required
+          value={prompt()}
+          onInput={(event) => setPrompt(event.currentTarget.value)}
+          placeholder="Example: Summarize new releases from the projects I’m following."
+          disabled={props.disabled || props.creating}
+        />
+      </label>
+
+      <div class="task-schedule-fields">
+        <label for="task-schedule-kind">
+          <span>Schedule</span>
+          <select
+            id="task-schedule-kind"
+            value={kind()}
+            onChange={(event) => setKind(event.currentTarget.value as ScheduleKind)}
+            disabled={props.disabled || props.creating}
+          >
+            <option value="once">Once</option>
+            <option value="interval">Every interval</option>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+          </select>
+        </label>
+        <Show when={kind() === "once"}>
+          <label for="task-run-at">
+            <span>Run at (local time)</span>
+            <input
+              id="task-run-at"
+              type="datetime-local"
+              required
+              value={runAt()}
+              onInput={(event) => setRunAt(event.currentTarget.value)}
+              disabled={props.disabled || props.creating}
+            />
+          </label>
+        </Show>
+        <Show when={kind() === "interval"}>
+          <label for="task-interval">
+            <span>Repeat every (minutes)</span>
+            <input
+              id="task-interval"
+              type="number"
+              min="1"
+              max="525600"
+              step="1"
+              required
+              value={intervalMinutes()}
+              onInput={(event) => setIntervalMinutes(event.currentTarget.value)}
+              disabled={props.disabled || props.creating}
+            />
+          </label>
+        </Show>
+        <Show when={kind() === "daily" || kind() === "weekly"}>
+          <label for="task-recurring-at">
+            <span>Local time</span>
+            <input
+              id="task-recurring-at"
+              type="time"
+              required
+              value={recurringAt()}
+              onInput={(event) => setRecurringAt(event.currentTarget.value)}
+              disabled={props.disabled || props.creating}
+            />
+          </label>
+        </Show>
+        <Show when={kind() === "weekly"}>
+          <label for="task-weekday">
+            <span>Day</span>
+            <select
+              id="task-weekday"
+              value={weekday()}
+              onChange={(event) => setWeekday(event.currentTarget.value)}
+              disabled={props.disabled || props.creating}
+            >
+              <option value="0">Monday</option>
+              <option value="1">Tuesday</option>
+              <option value="2">Wednesday</option>
+              <option value="3">Thursday</option>
+              <option value="4">Friday</option>
+              <option value="5">Saturday</option>
+              <option value="6">Sunday</option>
+            </select>
+          </label>
+        </Show>
+        <Show when={kind() !== "once"}>
+          <label for="task-until">
+            <span>End recurrence (optional)</span>
+            <input
+              id="task-until"
+              type="datetime-local"
+              value={until()}
+              onInput={(event) => setUntil(event.currentTarget.value)}
+              disabled={props.disabled || props.creating}
+            />
+          </label>
+        </Show>
+      </div>
+      <Show when={kind() === "daily" || kind() === "weekly"}>
+        <p class="task-timezone-note">Uses {localTimeZone()} for daylight-saving changes.</p>
+      </Show>
+      <label class="task-approval-option">
+        <input
+          type="checkbox"
+          checked={requiresApproval()}
+          onChange={(event) => setRequiresApproval(event.currentTarget.checked)}
+          disabled={props.disabled || props.creating}
+        />
+        <span>Require approval before the first run</span>
+      </label>
+      <Show when={formError()}>
+        <p class="panel-error" role="alert">
+          {formError()}
+        </p>
+      </Show>
+      <button
+        class="task-create-button"
+        type="submit"
+        disabled={props.disabled || props.creating || !prompt().trim()}
+      >
+        {props.creating ? "Creating task…" : "Create task"}
+      </button>
+    </form>
+  );
 }
 
 export function TaskWorkspace(props: TaskWorkspaceProps) {
@@ -47,6 +261,11 @@ export function TaskWorkspace(props: TaskWorkspaceProps) {
           {props.error}
         </p>
       </Show>
+      <TaskCreateForm
+        disabled={!props.taskEngineActive}
+        creating={props.creating}
+        onCreate={props.onCreate}
+      />
       <Show
         when={!props.loading && props.tasks.length > 0}
         fallback={
@@ -61,7 +280,8 @@ export function TaskWorkspace(props: TaskWorkspaceProps) {
               const canCancel =
                 task.state === "pending" ||
                 task.state === "waiting_approval" ||
-                task.state === "paused";
+                task.state === "paused" ||
+                task.state === "running";
               return (
                 <li class="task-card">
                   <div class="task-card-heading">
@@ -92,14 +312,41 @@ export function TaskWorkspace(props: TaskWorkspaceProps) {
                   <Show when={task.last_error}>
                     <p class="task-error">{task.last_error}</p>
                   </Show>
+                  <Show when={task.last_result}>
+                    <p class="task-result" aria-label="Task result">
+                      {task.last_result}
+                    </p>
+                  </Show>
+                  <Show when={task.state === "waiting_approval"}>
+                    <div class="task-review-actions" aria-label="Task approval">
+                      <button
+                        class="quiet-action"
+                        type="button"
+                        disabled={Boolean(props.actingId)}
+                        onClick={() => props.onApprove(task.id)}
+                      >
+                        {props.actingId === task.id ? "Updating…" : "Approve"}
+                      </button>
+                      <button
+                        class="quiet-action task-reject-action"
+                        type="button"
+                        disabled={Boolean(props.actingId)}
+                        onClick={() => props.onReject(task.id)}
+                      >
+                        {props.actingId === task.id ? "Updating…" : "Reject"}
+                      </button>
+                    </div>
+                  </Show>
                   <Show when={canCancel}>
                     <button
                       class="quiet-action"
                       type="button"
-                      disabled={Boolean(props.cancellingId)}
+                      disabled={Boolean(props.actingId)}
                       onClick={() => props.onCancel(task.id)}
                     >
-                      {props.cancellingId === task.id ? "Cancelling…" : "Cancel task"}
+                      {props.cancellingId === task.id || props.actingId === task.id
+                        ? "Updating…"
+                        : "Cancel task"}
                     </button>
                   </Show>
                 </li>

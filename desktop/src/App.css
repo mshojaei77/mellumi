@@ -605,6 +605,105 @@ textarea:focus-visible,
   color: #626d70;
 }
 
+.task-create-form {
+  display: grid;
+  gap: 14px;
+  margin: 0 0 20px;
+  padding: 16px;
+  border: 1px solid #e1dfd8;
+  border-radius: 5px;
+  background: rgb(255 255 255 / 70%);
+}
+
+.task-create-form label {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  color: #4a5557;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.task-create-form input:not([type="checkbox"]),
+.task-create-form select,
+.task-create-form textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 1px solid #d5d4ce;
+  border-radius: 4px;
+  color: var(--ink);
+  background: #fffefa;
+  font: inherit;
+  font-size: 12px;
+}
+
+.task-create-form textarea {
+  min-height: 82px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.task-create-form input:focus-visible,
+.task-create-form select:focus-visible,
+.task-create-form textarea:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--focus), transparent 30%);
+  outline-offset: 2px;
+}
+
+.task-schedule-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  align-items: end;
+  gap: 10px 12px;
+}
+
+.task-approval-option {
+  display: flex !important;
+  align-items: center;
+  gap: 8px !important;
+  width: fit-content;
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.task-approval-option input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.task-timezone-note {
+  margin: -7px 0 0;
+  color: #687274;
+  font-size: 10px;
+}
+
+.task-create-button {
+  justify-self: start;
+  min-height: 35px;
+  padding: 7px 13px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  color: #fffaf6;
+  background: var(--accent);
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.task-create-button:hover:not(:disabled) {
+  border-color: var(--accent-dark);
+  background: var(--accent-dark);
+}
+
+.task-create-button:disabled {
+  opacity: 0.58;
+  cursor: default;
+}
+
 .task-list,
 .integration-list,
 .activity-list {
@@ -695,6 +794,33 @@ textarea:focus-visible,
   color: #7a4034;
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+.task-result {
+  max-height: 180px;
+  margin: 0 0 12px;
+  padding: 10px 11px;
+  overflow: auto;
+  border-left: 2px solid #8a9b91;
+  color: #414b4d;
+  background: #f3f5f0;
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.task-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.task-reject-action {
+  border-color: #e2c6bd;
+  color: #793f31;
+  background: #fff8f4;
 }
 
 .integration-card-heading {
