@@ -8,6 +8,7 @@ import os
 import sys
 import types
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -521,6 +522,136 @@ async def test_providers_tasks_and_integrations_are_real_reads(tmp_path: Path) -
         assert connections["connections"] == []
     finally:
         backend.shutdown()
+
+
+async def test_task_engine_runs_background_work_without_blocking_foreground_chat(
+    tmp_path: Path,
+) -> None:
+    task_started = asyncio.Event()
+    release_task = asyncio.Event()
+
+    class IndependentRunner:
+        async def run(self, goal: str, history: list[dict], context: str) -> str:
+            del history, context
+            if goal == "scheduled work":
+                task_started.set()
+                await release_task.wait()
+            return f"finished: {goal}"
+
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=None,
+        runner=IndependentRunner(),
+    )
+    now = datetime.now(UTC)
+    task_id = backend.tasks.create_task(
+        prompt="scheduled work",
+        schedule={"kind": "once", "at": now.isoformat()},
+        runner="agent",
+        now=now,
+    )
+    try:
+        await backend.start()
+        assert backend.task_engine_active is True
+        await asyncio.wait_for(task_started.wait(), timeout=1)
+
+        chat_result = await asyncio.wait_for(
+            backend.chat_send(
+                "foreground chat",
+                conversation_id=None,
+                include_memory=False,
+                execution_id="foreground-chat",
+            ),
+            timeout=1,
+        )
+        assert chat_result["reply"] == "finished: foreground chat"
+        assert backend.tasks.get_task(task_id)["state"] == "running"
+
+        release_task.set()
+        for _ in range(100):
+            task = backend.tasks.get_task(task_id)
+            if task is not None and task["state"] == "completed":
+                break
+            await asyncio.sleep(0.01)
+        assert task is not None
+        assert task["state"] == "completed"
+        assert task["last_result"] == "finished: scheduled work"
+    finally:
+        release_task.set()
+        await backend.stop()
+
+
+async def test_task_engine_cancellation_stops_the_active_agent_call(tmp_path: Path) -> None:
+    task_started = asyncio.Event()
+    runner_cancelled = asyncio.Event()
+
+    class CancellableRunner:
+        async def run(self, goal: str, history: list[dict], context: str) -> str:
+            del goal, history, context
+            task_started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                runner_cancelled.set()
+                raise
+
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=None,
+        runner=CancellableRunner(),
+    )
+    now = datetime.now(UTC)
+    task_id = backend.tasks.create_task(
+        prompt="cancel me",
+        schedule={"kind": "once", "at": now.isoformat()},
+        runner="agent",
+        now=now,
+    )
+    try:
+        await backend.start()
+        await asyncio.wait_for(task_started.wait(), timeout=1)
+        assert await backend.task_cancel(task_id)
+        await asyncio.wait_for(runner_cancelled.wait(), timeout=1.5)
+        for _ in range(100):
+            task = backend.tasks.get_task(task_id)
+            if task is not None and task["state"] == "cancelled":
+                break
+            await asyncio.sleep(0.01)
+        assert task is not None
+        assert task["state"] == "cancelled"
+    finally:
+        await backend.stop()
+
+
+async def test_backend_restart_marks_claimed_tasks_interrupted_without_replay(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "reactor.db"
+    initial = Backend(db_path=db_path, config_path=None, runner=FakeRunner())
+    now = datetime.now(UTC)
+    task_id = initial.tasks.create_task(
+        prompt="possible external side effect",
+        schedule={"kind": "once", "at": now.isoformat()},
+        runner="agent",
+        now=now,
+    )
+    assert initial.tasks.claim_due(now, limit=1)[0]["id"] == task_id
+    initial.shutdown()
+
+    runner = FakeRunner()
+    restarted = Backend(db_path=db_path, config_path=None, runner=runner)
+    try:
+        await restarted.start()
+        for _ in range(100):
+            task = restarted.tasks.get_task(task_id)
+            if task is not None and task["state"] == "interrupted":
+                break
+            await asyncio.sleep(0.01)
+        assert task is not None
+        assert task["state"] == "interrupted"
+        assert runner.calls == []
+    finally:
+        await restarted.stop()
 
 
 async def test_provider_readiness_reports_missing_credentials_and_stream_capability(

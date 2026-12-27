@@ -21,6 +21,7 @@ from reactmcp.personal import (
     ChatService,
     IntegrationStore,
     PersonalStore,
+    TaskEngine,
     TaskStore,
 )
 from reactmcp.personal.assistant import AgentTurnError
@@ -31,8 +32,6 @@ Emitter = Callable[[object], None]
 
 
 class Backend:
-    task_engine_active = False
-
     def request_shutdown(self) -> None:
         self.shutdown()
 
@@ -87,6 +86,57 @@ class Backend:
             history_limit=self._history_limit,
             memory_limit=self._memory_limit,
         )
+        self._task_engine = TaskEngine(
+            self.tasks,
+            {"agent": self._run_scheduled_task},
+            max_concurrency=1,
+        )
+        self._task_engine_started = False
+
+    @property
+    def task_engine_active(self) -> bool:
+        return self._task_engine_started and not self._shutting_down
+
+    async def start(self) -> None:
+        if self._shutting_down:
+            raise RuntimeError("backend is shutting down")
+        if self._task_engine_started:
+            return
+        # A previous desktop process owned every persisted "running" state.
+        # Its outcome is unknown, so require explicit review before any resume.
+        self.tasks.recover_stale_running(lease_seconds=0)
+        await self._task_engine.start()
+        self._task_engine_started = True
+
+    async def stop(self) -> None:
+        await self.aclose()
+
+    async def _run_scheduled_task(self, task: dict[str, Any], token: Any) -> str:
+        runner = self.chat._runner
+        run = getattr(runner, "run", None)
+        if not callable(run):
+            raise RuntimeError("the configured agent runner cannot execute background tasks")
+
+        run_task = asyncio.create_task(run(str(task["prompt"]), [], ""))
+        cancel_waiter = asyncio.create_task(token.wait())
+        try:
+            done, _ = await asyncio.wait(
+                (run_task, cancel_waiter),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if cancel_waiter in done and not run_task.done():
+                run_task.cancel()
+                await asyncio.gather(run_task, return_exceptions=True)
+                return "cancelled"
+            result = await run_task
+            if not isinstance(result, str):
+                raise TypeError("the configured agent runner returned a non-text task result")
+            return result
+        finally:
+            for pending in (run_task, cancel_waiter):
+                if not pending.done():
+                    pending.cancel()
+            await asyncio.gather(run_task, cancel_waiter, return_exceptions=True)
 
     @staticmethod
     def _bounded_setting(value: Any, *, default: int, minimum: int, maximum: int) -> int:
@@ -501,7 +551,10 @@ class Backend:
         return self.tasks.get_task(task_id)
 
     async def task_cancel(self, task_id: str) -> bool:
-        return self.tasks.cancel_task(task_id, "cancelled from desktop")
+        cancelled = self.tasks.cancel_task(task_id, "cancelled from desktop")
+        if cancelled:
+            self._task_engine.wake()
+        return cancelled
 
     # ------------------------------------------------------------------
     async def integration_catalog(self) -> list[dict[str, Any]]:
@@ -532,6 +585,8 @@ class Backend:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         try:
+            await self._task_engine.stop()
+            self._task_engine_started = False
             if not self._runner_closed:
                 close_runner = getattr(self.chat._runner, "aclose", None)
                 if callable(close_runner):

@@ -49,13 +49,14 @@ class Workspace(Backend):
             return
         if self._shutdown_requested:
             raise RuntimeError("workspace is shutting down")
+        await super().start()
         self._started = True
 
     def request_shutdown(self) -> None:
         self._shutdown_requested = True
 
     async def stop(self) -> None:
-        await self.aclose()
+        await super().stop()
         self._started = False
 
     async def provider_status(self) -> dict[str, Any]:
