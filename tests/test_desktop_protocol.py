@@ -37,6 +37,15 @@ class FakeRunner:
         return self.reply
 
 
+class ClosableRunner(FakeRunner):
+    def __init__(self) -> None:
+        super().__init__()
+        self.close_calls = 0
+
+    async def aclose(self) -> None:
+        self.close_calls += 1
+
+
 class StreamingRunner:
     supports_streaming = True
 
@@ -85,6 +94,34 @@ def make_backend(tmp_path: Path, **kwargs: object) -> Backend:
         config_path=None,
         runner=kwargs.get("runner", FakeRunner()),  # type: ignore[arg-type]
     )
+
+
+async def test_backend_aclose_closes_runner_after_sync_shutdown(tmp_path: Path) -> None:
+    runner = ClosableRunner()
+    backend = make_backend(tmp_path, runner=runner)
+
+    backend.request_shutdown()
+    await backend.aclose()
+    await backend.aclose()
+
+    assert runner.close_calls == 1
+
+
+async def test_backend_aclose_can_retry_runner_cleanup_after_failure(tmp_path: Path) -> None:
+    class RetryCloseRunner(ClosableRunner):
+        async def aclose(self) -> None:
+            self.close_calls += 1
+            if self.close_calls == 1:
+                raise RuntimeError("temporary close failure")
+
+    runner = RetryCloseRunner()
+    backend = make_backend(tmp_path, runner=runner)
+
+    with pytest.raises(RuntimeError, match="temporary close failure"):
+        await backend.aclose()
+    await backend.aclose()
+
+    assert runner.close_calls == 2
 
 
 async def call(dispatcher: Dispatcher, method: str, params: dict, request_id: str = "1"):

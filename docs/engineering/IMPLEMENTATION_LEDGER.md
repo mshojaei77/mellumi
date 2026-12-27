@@ -1,6 +1,6 @@
 # ReActor implementation ledger
 
-**Snapshot** 2026-12-27 · `feat/reactor-desktop-m1` · M3 streaming-chat implementation and local verification completed.
+**Snapshot** 2026-12-27 · `feat/reactor-desktop-m1` · M3 streaming-chat verified offline; first MCP session-reuse optimization implemented.
 
 Follow [AGENTS.md](../../AGENTS.md) for execution and [PLAN.md](PLAN.md) for scope, contracts and [release gates](PLAN.md#release-gates). This is the single progress record. Update affected rows after each coherent change with revision, checks, evidence level, remaining work and dependencies. Keep secrets and private payloads out of evidence.
 
@@ -52,6 +52,16 @@ Results were first run against WIP checkpoint `9b9bd3b`, before test isolation f
 - Current gates: `uv run --locked --all-extras pytest -m "not network" -q` — **335 passed**; Ruff format/check and mypy pass; desktop typecheck, **6** Node tests and Vite production build pass; Rust format check and **5** tests pass.
 - The latest Tauri Windows build succeeded, producing `ReActor_0.1.0_x64-setup.exe` (35.13 MiB). The current bundled-backend smoke, Unicode-path per-user install/health/uninstall smoke, and portable ZIP layout/backend smoke all pass. `release-validation-2026-12-27-streaming` has verified `SHA256SUMS`; its manifest says `working_tree_clean: false` and `signed: false`, so it is local validation output, not a publishable release.
 - PyInstaller still reports a non-fatal optional `langchain.mcp` collection warning because `fastmcp` is absent. It does not fail the build; the runtime does not use this optional integration.
+
+### Performance optimization slice — task-affine MCP session reuse
+
+- `AgentRuntime` now owns an app-scoped `MCPServerSessionPool`. A dedicated asyncio actor owns each live MCP transport; per-run managers receive leases, preserving per-execution tool policy, cost accounting, retry classification, and cancellation. The actor closes or reconnects its transport after protocol/connection failures and on application shutdown.
+- Pool entries expire after 15 idle minutes and are invalidated by server name, full transport config, trust changes, and credential/environment changes. Fingerprints are process-keyed HMACs; credential values are not logged or persisted. Stdio fingerprints include inherited process environment because the MCP SDK supplies that environment to the subprocess.
+- Tool schemas/annotations are fetched on every execution rather than served from a cross-run registry cache. Fresh annotations feed authorization and risk handling; MCP tool annotations are untrusted unless the local server config trusts that server. This intentionally trades one `tools/list` request for freshness until a notification-backed invalidation contract is implemented.
+- `MCP_RELEASED` distinguishes a per-run lease release from closing the app-scoped transport. `Backend.aclose()` now closes runner resources after cancelling and joining active executions, including after the synchronous shutdown path has already closed stores.
+- Local stdio benchmark: `uv run --locked --extra agent python benchmarks/bench_mcp_session_reuse.py --iterations 4`. Four fresh-session turns had a **767.187 ms** median; pooled turns measured **785.541 ms cold** and **4.915 ms warm median** (three warm samples). The pool reported one session creation and three reuses. This is a local MCP transport benchmark, not an end-to-end model or remote-provider latency claim.
+- Offline evidence: `uv run --locked --all-extras pytest -m "not network" -q` — **350 passed**; Ruff format/check and source mypy pass. No live provider request or native window was exercised.
+- Official MCP tools specification (`2025-11-25`) and installed Python SDK **2.4.0** source were checked for tool-list notifications and session request behavior. Context7 lookup was unavailable due an invalid API-key response; official site and local installed source were used instead.
 
 ### Decision log
 

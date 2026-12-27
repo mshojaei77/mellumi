@@ -25,7 +25,7 @@ from reactmcp.core.errors import (
     MCPToolError,
 )
 from reactmcp.core.events import EventKind, EventStatus
-from reactmcp.mcp.manager import MCPManager, MCPServerConnection
+from reactmcp.mcp.manager import MCPManager, MCPServerConnection, MCPServerSessionPool
 from reactmcp.mcp.models import ToolCallResult
 from reactmcp.observability.tracer import MemorySink, Tracer
 from tests.helpers import load_test_config, make_tool
@@ -624,6 +624,78 @@ async def test_stdio_server_discovery_call_and_close(
         await manager.aclose()
     assert manager.connected_servers == []
     assert any(event.kind is EventKind.MCP_CLOSED for event in sink.events)
+
+
+@pytest.mark.integration
+async def test_stdio_session_is_reused_across_executions_with_fresh_discovery(
+    tmp_path: Path,
+) -> None:
+    script = _write_server_script(tmp_path)
+    config = load_test_config(tmp_path, {"servers": {"local": _stdio_server(script)}})
+    pool = MCPServerSessionPool()
+    session_reused: list[bool] = []
+    try:
+        for _ in range(2):
+            sink = MemorySink()
+            manager = MCPManager(
+                config.enabled_servers,
+                tracer=Tracer(sinks=[sink]),
+                session_pool=pool,
+            )
+            try:
+                tools, failures = await manager.discover_all()
+                assert failures == []
+                echo = next(tool for tool in tools if tool.name == "echo")
+                result = await manager.call_tool(echo, {"text": "warm"})
+                assert result.text == "echo:warm"
+                connect_event = next(
+                    event
+                    for event in sink.events
+                    if event.kind is EventKind.MCP_CONNECT and event.status is EventStatus.OK
+                )
+                session_reused.append(connect_event.data["session_reused"])
+            finally:
+                await manager.aclose()
+            assert any(event.kind is EventKind.MCP_RELEASED for event in sink.events)
+        assert session_reused == [False, True]
+        assert pool.stats["created"] == 1
+        assert pool.stats["reused"] == 1
+        assert pool.stats["active_sessions"] == 1
+    finally:
+        await pool.aclose()
+    assert pool.stats["active_sessions"] == 0
+
+
+@pytest.mark.integration
+async def test_stdio_shared_session_multiplexes_concurrent_executions(
+    tmp_path: Path,
+) -> None:
+    script = _write_server_script(tmp_path)
+    config = load_test_config(tmp_path, {"servers": {"local": _stdio_server(script)}})
+    pool = MCPServerSessionPool()
+    managers = [
+        MCPManager(config.enabled_servers, session_pool=pool),
+        MCPManager(config.enabled_servers, session_pool=pool),
+    ]
+    try:
+        discovered = await asyncio.gather(*(manager.discover_all() for manager in managers))
+        assert [failures for _tools, failures in discovered] == [[], []]
+        tool_sets = [tools for tools, _failures in discovered]
+        results = await asyncio.gather(
+            *(
+                manager.call_tool(
+                    next(tool for tool in tools if tool.name == "echo"),
+                    {"text": f"turn-{index}"},
+                )
+                for index, (manager, tools) in enumerate(zip(managers, tool_sets, strict=True))
+            )
+        )
+        assert [result.text for result in results] == ["echo:turn-0", "echo:turn-1"]
+        assert pool.stats["created"] == 1
+        assert pool.stats["reused"] == 1
+    finally:
+        await asyncio.gather(*(manager.aclose() for manager in managers))
+        await pool.aclose()
 
 
 @pytest.mark.integration

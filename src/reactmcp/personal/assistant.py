@@ -220,3 +220,11 @@ class AgentTurnRunner(TurnRunner):
                 "the agent returned no answer.",
             )
         return answer
+
+    async def aclose(self) -> None:
+        """Close the app-scoped runtime resources owned by this turn runner."""
+        if self._runtime is None:
+            return
+        close = getattr(self._runtime, "aclose", None)
+        if callable(close):
+            await close()

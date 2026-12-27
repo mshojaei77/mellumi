@@ -36,6 +36,7 @@ class EventKind(StrEnum):
     CONFIG_LOADED = "config.loaded"
     MCP_CONNECT = "mcp.connect"
     MCP_DISCOVER = "mcp.discover"
+    MCP_RELEASED = "mcp.released"
     MCP_CLOSED = "mcp.closed"
 
     DECISION_REQUESTED = "decision.requested"

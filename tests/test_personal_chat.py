@@ -152,6 +152,23 @@ async def test_agent_runner_composes_context_into_prompt() -> None:
     assert runtime.prompts == ["Conversation so far:\nuser: previous\n\nUser: what next?"]
 
 
+async def test_agent_runner_closes_owned_runtime() -> None:
+    class ClosableRuntime:
+        def __init__(self) -> None:
+            self.close_calls = 0
+
+        async def aclose(self) -> None:
+            self.close_calls += 1
+
+    runtime = ClosableRuntime()
+    runner = AgentTurnRunner()
+    runner._runtime = runtime
+
+    await runner.aclose()
+
+    assert runtime.close_calls == 1
+
+
 async def test_agent_runner_raises_on_empty_answer() -> None:
     class EmptyRuntime:
         async def run(self, prompt: str, **kwargs: object) -> SimpleNamespace:

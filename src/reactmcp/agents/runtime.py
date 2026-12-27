@@ -30,7 +30,7 @@ from reactmcp.core.policies import PermissionEngine
 from reactmcp.core.security import redact_text, sanitize_text
 from reactmcp.decisions.engine import DecisionEngine
 from reactmcp.decisions.models import DecisionResult, ToolBrief
-from reactmcp.mcp.manager import MCPManager
+from reactmcp.mcp.manager import MCPManager, MCPServerSessionPool
 from reactmcp.mcp.models import ToolSpec
 from reactmcp.mcp.registry import ToolRegistry
 from reactmcp.observability.tracer import Tracer, tracer_from_config
@@ -140,6 +140,7 @@ class AgentRuntime:
     def __init__(self, config: ReActMCPConfig, *, env: Mapping[str, str] | None = None) -> None:
         self._config = config
         self._env = env
+        self._session_pool = MCPServerSessionPool()
 
     @property
     def config(self) -> ReActMCPConfig:
@@ -246,6 +247,7 @@ class AgentRuntime:
             manager = MCPManager(
                 config.enabled_servers,
                 tracer=tracer,
+                session_pool=self._session_pool,
                 reserve_retry=lambda spec: cost_guard.charge_tool(
                     spec.id, resolve_tool_cost(config, spec)
                 ),
@@ -613,6 +615,10 @@ class AgentRuntime:
             server_failures=server_failures,
             error=error_message,
         )
+
+    async def aclose(self) -> None:
+        """Close app-scoped MCP sessions after active runs have released leases."""
+        await self._session_pool.aclose()
 
 
 __all__ = ["DEFAULT_SYSTEM_PROMPT", "AgentRuntime", "RunResult"]

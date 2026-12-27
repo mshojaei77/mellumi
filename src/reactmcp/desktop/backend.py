@@ -59,6 +59,7 @@ class Backend:
         self._executions: dict[str, asyncio.Task[Any]] = {}
         self._shutting_down = False
         self._stores_closed = False
+        self._runner_closed = False
 
         self.store = PersonalStore(self.db_path)
         self.store.interrupt_in_progress_turns()
@@ -405,7 +406,7 @@ class Backend:
         self._close_stores()
 
     async def aclose(self) -> None:
-        if self._stores_closed:
+        if self._stores_closed and self._runner_closed:
             return
         self._shutting_down = True
         tasks = list(self._executions.values())
@@ -413,7 +414,14 @@ class Backend:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        self._close_stores()
+        try:
+            if not self._runner_closed:
+                close_runner = getattr(self.chat._runner, "aclose", None)
+                if callable(close_runner):
+                    await close_runner()
+                self._runner_closed = True
+        finally:
+            self._close_stores()
 
     def _close_stores(self) -> None:
         if self._stores_closed:

@@ -212,10 +212,11 @@ def _install_fakes(
         servers: Mapping[str, Any],
         *,
         tracer: Any = None,
+        session_pool: Any = None,
         retry_mutating_tools: bool = False,
         reserve_retry: Any = None,
     ) -> FakeMCPManager:
-        del tracer, retry_mutating_tools
+        del tracer, session_pool, retry_mutating_tools, reserve_retry
         if manager_args is not None:
             manager_args.append({"servers": sorted(servers)})
         return manager
