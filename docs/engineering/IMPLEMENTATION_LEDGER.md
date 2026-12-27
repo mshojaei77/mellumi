@@ -1,6 +1,6 @@
 # ReActor implementation ledger
 
-**Snapshot** 2026-12-27 · `feat/reactor-desktop-m1` · M3 streaming-chat verified offline; first MCP session-reuse optimization implemented.
+**Snapshot** 2026-12-27 · `feat/reactor-desktop-m1` · M3 streaming-chat verified offline; MCP session reuse committed locally as `c1a0ef9`.
 
 Follow [AGENTS.md](../../AGENTS.md) for execution and [PLAN.md](PLAN.md) for scope, contracts and [release gates](PLAN.md#release-gates). This is the single progress record. Update affected rows after each coherent change with revision, checks, evidence level, remaining work and dependencies. Keep secrets and private payloads out of evidence.
 
@@ -55,6 +55,7 @@ Results were first run against WIP checkpoint `9b9bd3b`, before test isolation f
 
 ### Performance optimization slice — task-affine MCP session reuse
 
+- Implementation and tests are committed as `c1a0ef9` (`perf: reuse MCP sessions across agent runs`); the commit remains local and unpushed.
 - `AgentRuntime` now owns an app-scoped `MCPServerSessionPool`. A dedicated asyncio actor owns each live MCP transport; per-run managers receive leases, preserving per-execution tool policy, cost accounting, retry classification, and cancellation. The actor closes or reconnects its transport after protocol/connection failures and on application shutdown.
 - Pool entries expire after 15 idle minutes and are invalidated by server name, full transport config, trust changes, and credential/environment changes. Fingerprints are process-keyed HMACs; credential values are not logged or persisted. Stdio fingerprints include inherited process environment because the MCP SDK supplies that environment to the subprocess.
 - Tool schemas/annotations are fetched on every execution rather than served from a cross-run registry cache. Fresh annotations feed authorization and risk handling; MCP tool annotations are untrusted unless the local server config trusts that server. This intentionally trades one `tools/list` request for freshness until a notification-backed invalidation contract is implemented.
