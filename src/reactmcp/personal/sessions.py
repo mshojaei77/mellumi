@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -19,6 +21,19 @@ class TurnRunner(Protocol):
         context: str,
     ) -> str:
         """Return the assistant reply for one user turn."""
+
+
+class StreamingTurnRunner(TurnRunner, Protocol):
+    supports_streaming: bool
+
+    async def run_stream(
+        self,
+        goal: str,
+        history: list[HistoryItem],
+        context: str,
+        *,
+        on_delta: Callable[[str], None],
+    ) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -114,6 +129,8 @@ class ChatService:
         text: str,
         *,
         include_memory: bool = True,
+        execution_id: str | None = None,
+        on_delta: Callable[[str], None] | None = None,
     ) -> TurnResult:
         """Record a user turn, run the assistant, and store the reply.
 
@@ -141,12 +158,60 @@ class ChatService:
             conversation_id,
             "user",
             cleaned,
-            provenance={"kind": "user_input"},
+            provenance={
+                "kind": "user_input",
+                "status": "in_progress",
+                **({"execution_id": execution_id} if execution_id else {}),
+            },
         )
         started = time.perf_counter()
-        reply = await self._runner.run(cleaned, history, context)
+        partial: list[str] = []
+
+        def capture_delta(delta: str) -> None:
+            if not isinstance(delta, str) or not delta:
+                return
+            partial.append(delta)
+            if on_delta is not None:
+                on_delta(delta)
+
+        runner_stream = getattr(self._runner, "run_stream", None)
+        try:
+            if on_delta is not None and callable(runner_stream):
+                reply = await runner_stream(
+                    cleaned,
+                    history,
+                    context,
+                    on_delta=capture_delta,
+                )
+            else:
+                reply = await self._runner.run(cleaned, history, context)
+        except asyncio.CancelledError:
+            self._store.update_message_provenance(user_id, {"status": "interrupted"})
+            self._store_partial_reply(
+                conversation_id,
+                partial,
+                execution_id=execution_id,
+                status="interrupted",
+            )
+            raise
+        except Exception:
+            self._store.update_message_provenance(user_id, {"status": "failed"})
+            self._store_partial_reply(
+                conversation_id,
+                partial,
+                execution_id=execution_id,
+                status="failed",
+            )
+            raise
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         if not isinstance(reply, str) or not reply.strip():
+            self._store.update_message_provenance(user_id, {"status": "failed"})
+            self._store_partial_reply(
+                conversation_id,
+                partial,
+                execution_id=execution_id,
+                status="failed",
+            )
             raise ValueError("assistant returned an empty reply")
 
         assistant_id = self._store.add_message(
@@ -155,11 +220,13 @@ class ChatService:
             reply,
             provenance={
                 "kind": "assistant_reply",
+                "status": "completed",
                 "memory_ids": [memory["id"] for memory in memories],
                 "context_chars": len(context),
                 "context_truncated": truncated,
             },
         )
+        self._store.update_message_provenance(user_id, {"status": "completed"})
         return TurnResult(
             conversation_id=conversation_id,
             user_message_id=user_id,
@@ -169,4 +236,27 @@ class ChatService:
             context_truncated=truncated,
             memory_ids=tuple(memory["id"] for memory in memories),
             elapsed_ms=elapsed_ms,
+        )
+
+    def _store_partial_reply(
+        self,
+        conversation_id: str,
+        partial: list[str],
+        *,
+        execution_id: str | None,
+        status: str,
+    ) -> None:
+        content = "".join(partial).strip()
+        if not content:
+            return
+        self._store.add_message(
+            conversation_id,
+            "assistant",
+            content,
+            provenance={
+                "kind": "assistant_reply",
+                "status": status,
+                "partial": True,
+                **({"execution_id": execution_id} if execution_id else {}),
+            },
         )

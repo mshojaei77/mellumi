@@ -13,6 +13,8 @@ import {
   type DesktopSettings,
 } from "./desktopApi";
 import {
+  chatDeltaDisposition,
+  decodeChatDelta,
   providerReadiness,
   type DesktopEvent,
   type ProviderStatus,
@@ -22,7 +24,13 @@ import MessageTimeline from "./components/MessageTimeline";
 import "./App.css";
 
 type EngineStatus = "checking" | "ready" | "offline";
-type ActiveExecution = { id: string; cancelRequested: boolean };
+type ActiveExecution = {
+  id: string;
+  cancelRequested: boolean;
+  lastSequence: number;
+  conversationId?: string;
+  streamInterrupted: boolean;
+};
 
 function errorText(error: unknown): string {
   if (typeof error === "string" && error.trim()) return error;
@@ -41,6 +49,7 @@ function App() {
   const [conversations, setConversations] = createSignal<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = createSignal<string>();
   const [messages, setMessages] = createSignal<ChatMessage[]>([]);
+  const [streamedReply, setStreamedReply] = createSignal("");
   const [draft, setDraft] = createSignal("");
   const [execution, setExecution] = createSignal<ActiveExecution>();
   const [activity, setActivity] = createSignal("");
@@ -172,6 +181,48 @@ function App() {
       void initialize();
       return;
     }
+    const startedExecutionId = event.payload.execution_id;
+    const startedConversationId = event.payload.conversation_id;
+    if (
+      event.event === "chat.started" &&
+      typeof startedExecutionId === "string" &&
+      startedExecutionId === execution()?.id &&
+      typeof startedConversationId === "string"
+    ) {
+      setExecution((active) =>
+        active && active.id === startedExecutionId
+          ? { ...active, conversationId: startedConversationId }
+          : active,
+      );
+      return;
+    }
+    const delta = decodeChatDelta(event);
+    if (delta) {
+      const active = execution();
+      if (
+        !active ||
+        active.id !== delta.executionId ||
+        active.streamInterrupted ||
+        (active.conversationId !== undefined && active.conversationId !== delta.conversationId)
+      ) {
+        return;
+      }
+      const disposition = chatDeltaDisposition(active.lastSequence, delta.sequence);
+      if (disposition === "gap") {
+        setExecution({ ...active, streamInterrupted: true });
+        setActivity("Live text was interrupted; waiting for the saved reply");
+        return;
+      }
+      if (disposition === "duplicate") return;
+      setExecution({
+        ...active,
+        lastSequence: delta.sequence,
+        conversationId: delta.conversationId,
+      });
+      setStreamedReply((current) => current + delta.delta);
+      setActivity("Generating your answer");
+      return;
+    }
     if (
       event.event === "chat.activity" &&
       event.payload.execution_id === execution()?.id &&
@@ -187,12 +238,17 @@ function App() {
     void subscribeToDesktopEvents(handleBackendEvent)
       .then((stopListening) => {
         if (disposed) stopListening();
-        else unlisten = stopListening;
+        else {
+          unlisten = stopListening;
+          void initialize();
+        }
       })
       .catch(() => {
-        if (!disposed) setError("Live backend events are unavailable in this window.");
+        if (!disposed) {
+          setError("Live backend events are unavailable in this window.");
+          void initialize();
+        }
       });
-    void initialize();
   });
 
   onCleanup(() => {
@@ -207,6 +263,7 @@ function App() {
     setActiveConversationId(undefined);
     setMessages([]);
     setDraft("");
+    setStreamedReply("");
     setError("");
     setActivity("");
     closeMobileHistory();
@@ -262,11 +319,30 @@ function App() {
     if (!text || !canChat() || execution()) return;
 
     const executionId = crypto.randomUUID();
+    const previousMessages = messages();
     const previousMessageIds = new Set(messages().map((message) => message.id));
     const previousConversationIds = new Set(conversations().map((item) => item.id));
     setError("");
     setActivity("");
-    setExecution({ id: executionId, cancelRequested: false });
+    setStreamedReply("");
+    setMessages([
+      ...previousMessages,
+      {
+        id: `pending:${executionId}`,
+        conversation_id: activeConversationId() || "",
+        role: "user",
+        content: text,
+        created_at: new Date().toISOString(),
+        status: "in_progress",
+      },
+    ]);
+    setExecution({
+      id: executionId,
+      cancelRequested: false,
+      lastSequence: -1,
+      conversationId: activeConversationId(),
+      streamInterrupted: false,
+    });
 
     try {
       const result = await sendChat(text, executionId, activeConversationId());
@@ -285,8 +361,32 @@ function App() {
       }
       if (messagesResult.status === "fulfilled") {
         setMessages(messagesResult.value);
-      } else if (!error()) {
-        setError(`Reply completed, but messages could not be refreshed: ${errorText(messagesResult.reason)}`);
+      } else {
+        const completedAt = new Date().toISOString();
+        setMessages([
+          ...previousMessages,
+          {
+            id: result.user_message_id,
+            conversation_id: result.conversation_id,
+            role: "user",
+            content: text,
+            created_at: completedAt,
+            status: "completed",
+          },
+          {
+            id: result.assistant_message_id,
+            conversation_id: result.conversation_id,
+            role: "assistant",
+            content: result.reply,
+            created_at: completedAt,
+            status: "completed",
+          },
+        ]);
+        if (!error()) {
+          setError(
+            `Reply completed, but messages could not be refreshed: ${errorText(messagesResult.reason)}`,
+          );
+        }
       }
     } catch (failure) {
       if (disposed) return;
@@ -296,6 +396,7 @@ function App() {
         previousConversationIds,
       );
       if (!disposed) {
+        if (!promptSaved) setMessages(previousMessages);
         if (promptSaved) setDraft("");
         const stopped = execution()?.cancelRequested;
         setError(
@@ -310,6 +411,7 @@ function App() {
       if (!disposed) {
         setExecution(undefined);
         setActivity("");
+        setStreamedReply("");
       }
     }
   }
@@ -424,6 +526,8 @@ function App() {
                 ? "The backend is not available."
                 : providerCheckFailed()
                   ? "Model status is unavailable."
+                  : readiness() === "runtime-missing"
+                    ? "The agent runtime is not installed."
                 : readiness() === "credential-missing"
                   ? "The configured model needs a credential."
                   : "Choose a model to begin."}
@@ -433,6 +537,8 @@ function App() {
                 ? "Check the connection and try again. Saved conversations stay on this device."
                 : providerCheckFailed()
                   ? "The backend is connected, but provider configuration could not be read. Your saved conversations remain available."
+                : readiness() === "runtime-missing"
+                  ? "This environment is missing ReActor’s model runtime. Reinstall or repair the desktop backend before starting a request."
                 : readiness() === "credential-missing"
                   ? "Provider credentials cannot be added in this build. No key is read from the UI or shown here."
                   : "No model profile is configured. Provider setup is not available in this build yet."}
@@ -449,6 +555,7 @@ function App() {
           messages={messages()}
           pending={Boolean(execution())}
           activity={execution()?.cancelRequested ? "Stopping the response" : activity()}
+          streamingText={streamedReply()}
           conversationTitle={currentConversation()?.title || undefined}
         />
 

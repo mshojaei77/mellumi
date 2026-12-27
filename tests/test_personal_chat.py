@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -97,6 +99,7 @@ async def test_runner_failure_leaves_no_assistant_message(tmp_path: Path) -> Non
     messages = store.list_messages(conversation_id)
     assert [message["role"] for message in messages] == ["user"]
     assert messages[0]["content"] == "hello"
+    assert messages[0]["provenance"]["status"] == "failed"
     store.close()
 
 
@@ -159,3 +162,80 @@ async def test_agent_runner_raises_on_empty_answer() -> None:
 
     with pytest.raises(RuntimeError, match="no answer"):
         await runner.run("hi", [], "ctx")
+
+
+async def test_agent_runner_streams_only_public_text_blocks() -> None:
+    class FakeRuntime:
+        async def run(self, prompt: str, **kwargs: Any) -> SimpleNamespace:
+            del prompt
+            observer = kwargs["observer"]
+            observer.on_llm_new_token(
+                "private reasoningvisible",
+                chunk=SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=[
+                            {"type": "reasoning", "reasoning": "private reasoning"},
+                            {"type": "text", "text": "visible"},
+                        ],
+                        tool_call_chunks=[],
+                    )
+                ),
+                run_id=UUID(int=1),
+            )
+            observer.on_llm_new_token(
+                '{"query":"private tool arguments"}',
+                chunk=SimpleNamespace(
+                    message=SimpleNamespace(
+                        content='{"query":"private tool arguments"}',
+                        tool_call_chunks=[{"args": '{"query":"private tool arguments"}'}],
+                    )
+                ),
+                run_id=UUID(int=2),
+            )
+            observer.on_llm_new_token("unstructured token", run_id=UUID(int=3))
+            return SimpleNamespace(answer="visible final answer", status="ok")
+
+    runner = AgentTurnRunner()
+    runner._runtime = FakeRuntime()
+    deltas: list[str] = []
+
+    answer = await runner.run_stream("hello", [], "ctx", on_delta=deltas.append)
+
+    assert answer == "visible final answer"
+    assert deltas == ["visible"]
+
+
+async def test_agent_runner_maps_provider_failures_without_raw_details() -> None:
+    class FailedRuntime:
+        async def run(self, prompt: str, **kwargs: Any) -> SimpleNamespace:
+            del prompt, kwargs
+            return SimpleNamespace(
+                answer="",
+                status="error",
+                error="APIConnectionError: provider body may contain a credential",
+            )
+
+    runner = AgentTurnRunner()
+    runner._runtime = FailedRuntime()
+
+    with pytest.raises(RuntimeError, match="Could not connect") as failure:
+        await runner.run_stream("hello", [], "ctx", on_delta=lambda _delta: None)
+    assert "credential" not in str(failure.value)
+
+
+async def test_agent_runner_maps_runtime_timeout_without_provider_details() -> None:
+    class TimedOutRuntime:
+        async def run(self, prompt: str, **kwargs: Any) -> SimpleNamespace:
+            del prompt, kwargs
+            return SimpleNamespace(
+                answer="",
+                status="error",
+                error="Run timed out after 300s",
+            )
+
+    runner = AgentTurnRunner()
+    runner._runtime = TimedOutRuntime()
+
+    with pytest.raises(RuntimeError, match="request timed out") as failure:
+        await runner.run_stream("hello", [], "ctx", on_delta=lambda _delta: None)
+    assert "300s" not in str(failure.value)

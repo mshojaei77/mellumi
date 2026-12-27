@@ -10,6 +10,7 @@ export interface DesktopEvent {
 export type ProviderReadiness =
   | "configuration-missing"
   | "credential-missing"
+  | "runtime-missing"
   | "ready";
 
 export interface ProviderStatus {
@@ -20,8 +21,18 @@ export interface ProviderStatus {
   model?: string;
   api_key_env?: string | null;
   has_api_key?: boolean;
+  agent_runtime_available?: boolean;
   streaming?: boolean;
 }
+
+export interface ChatDelta {
+  executionId: string;
+  conversationId: string;
+  sequence: number;
+  delta: string;
+}
+
+export type ChatDeltaDisposition = "accept" | "duplicate" | "gap";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -57,8 +68,43 @@ export function decodeDesktopEvent(value: unknown): DesktopEvent | null {
   };
 }
 
+export function decodeChatDelta(event: DesktopEvent): ChatDelta | null {
+  if (event.event !== "chat.delta") return null;
+  const { execution_id, conversation_id, sequence, delta } = event.payload;
+  if (
+    event.id !== execution_id ||
+    typeof execution_id !== "string" ||
+    !execution_id ||
+    typeof conversation_id !== "string" ||
+    !conversation_id ||
+    typeof sequence !== "number" ||
+    !Number.isSafeInteger(sequence) ||
+    sequence < 0 ||
+    typeof delta !== "string" ||
+    delta.length === 0 ||
+    delta.length > 16_384
+  ) {
+    return null;
+  }
+  return {
+    executionId: execution_id,
+    conversationId: conversation_id,
+    sequence,
+    delta,
+  };
+}
+
+export function chatDeltaDisposition(
+  lastSequence: number,
+  sequence: number,
+): ChatDeltaDisposition {
+  if (sequence <= lastSequence) return "duplicate";
+  return sequence === lastSequence + 1 ? "accept" : "gap";
+}
+
 export function providerReadiness(status: ProviderStatus): ProviderReadiness {
   if (!status.configured) return "configuration-missing";
+  if (status.agent_runtime_available === false) return "runtime-missing";
   if (status.api_key_env && !status.has_api_key) return "credential-missing";
   return "ready";
 }

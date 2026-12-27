@@ -318,13 +318,16 @@ class AgentRuntime:
                     elif not routing.skipped:
                         needs_review = True
             chosen_model_settings = config.models[chosen_model_name]
+            streaming_enabled = bool(
+                observer is not None and chosen_model_settings.capabilities.streaming
+            )
 
             chat_model = build_chat_model(
                 chosen_model_settings,
                 config_name=chosen_model_name,
                 env=self._env,
                 require_tool_calling=True,
-                **({"streaming": True} if observer else {}),
+                streaming=streaming_enabled,
             )
 
             policy = PermissionEngine(config.policies, execution=execution)
@@ -420,10 +423,37 @@ class AgentRuntime:
             if model_parameters:
                 invoke_kwargs["model_parameters"] = model_parameters
             try:
-                state = await asyncio.wait_for(
-                    agent.ainvoke(**invoke_kwargs),
-                    timeout=execution.timeout_seconds,
-                )
+                if not streaming_enabled:
+                    state = await asyncio.wait_for(
+                        agent.ainvoke(**invoke_kwargs),
+                        timeout=execution.timeout_seconds,
+                    )
+                else:
+
+                    async def stream_agent() -> dict[str, list[Any]]:
+                        streamed_messages: list[Any] = []
+                        async for part in agent.astream(
+                            **invoke_kwargs,
+                            stream_mode=["messages", "updates"],
+                            version="v2",
+                        ):
+                            if part.get("type") != "updates":
+                                continue
+                            updates = part.get("data")
+                            if not isinstance(updates, Mapping):
+                                continue
+                            for update in updates.values():
+                                if not isinstance(update, Mapping):
+                                    continue
+                                messages = update.get("messages")
+                                if isinstance(messages, list):
+                                    streamed_messages.extend(messages)
+                        return {"messages": streamed_messages}
+
+                    state = await asyncio.wait_for(
+                        stream_agent(),
+                        timeout=execution.timeout_seconds,
+                    )
             except BudgetExceededError as exc:
                 status = "budget_exceeded"
                 error_message = _safe_message(exc)

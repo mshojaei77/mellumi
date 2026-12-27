@@ -55,7 +55,7 @@ class Workspace(Backend):
         self._shutdown_requested = True
 
     async def stop(self) -> None:
-        self.shutdown()
+        await self.aclose()
         self._started = False
 
     async def provider_status(self) -> dict[str, Any]:

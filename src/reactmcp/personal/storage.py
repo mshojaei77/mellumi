@@ -279,6 +279,43 @@ class PersonalStore:
             )
         return message_id
 
+    def update_message_provenance(self, message_id: str, updates: dict[str, Any]) -> bool:
+        """Merge lifecycle metadata into a message without changing its content."""
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT provenance FROM messages WHERE id = ?", (message_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            provenance = _parse_json(row["provenance"], {})
+            if not isinstance(provenance, dict):
+                provenance = {}
+            provenance.update(updates)
+            conn.execute(
+                "UPDATE messages SET provenance = ? WHERE id = ?",
+                (json.dumps(provenance, ensure_ascii=False), message_id),
+            )
+        return True
+
+    def interrupt_in_progress_turns(self) -> int:
+        """Recover user turns left active by a process that did not shut down cleanly."""
+        interrupted = 0
+        with self._transaction() as conn:
+            rows = conn.execute(
+                "SELECT id, provenance FROM messages WHERE role = 'user'"
+            ).fetchall()
+            for row in rows:
+                provenance = _parse_json(row["provenance"], {})
+                if not isinstance(provenance, dict) or provenance.get("status") != "in_progress":
+                    continue
+                provenance["status"] = "interrupted"
+                conn.execute(
+                    "UPDATE messages SET provenance = ? WHERE id = ?",
+                    (json.dumps(provenance, ensure_ascii=False), row["id"]),
+                )
+                interrupted += 1
+        return interrupted
+
     def get_conversation(self, conversation_id: str) -> dict[str, Any] | None:
         with self._lock:
             row = self._conn.execute(

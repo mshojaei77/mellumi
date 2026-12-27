@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from reactmcp.desktop.protocol import (
     fail,
     parse_request,
 )
+from tests.helpers import write_config
 
 SOURCE_ROOT = str(Path(__file__).resolve().parents[1] / "src")
 
@@ -33,6 +35,48 @@ class FakeRunner:
         self.calls.append(goal)
         await asyncio.sleep(self.delay)
         return self.reply
+
+
+class StreamingRunner:
+    supports_streaming = True
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+
+    async def run(self, goal: str, history: list[dict], context: str) -> str:
+        del history, context
+        return f"reply:{goal}"
+
+    async def run_stream(
+        self,
+        goal: str,
+        history: list[dict],
+        context: str,
+        *,
+        on_delta: Callable[[str], None],
+    ) -> str:
+        del history, context
+        self.started.set()
+        on_delta("streamed ")
+        await asyncio.sleep(0)
+        on_delta("reply")
+        return f"streamed reply for {goal}"
+
+
+class CancellableStreamingRunner(StreamingRunner):
+    async def run_stream(
+        self,
+        goal: str,
+        history: list[dict],
+        context: str,
+        *,
+        on_delta: Callable[[str], None],
+    ) -> str:
+        del goal, history, context
+        self.started.set()
+        on_delta("partial answer")
+        await asyncio.Event().wait()
+        return "unreachable"
 
 
 def make_backend(tmp_path: Path, **kwargs: object) -> Backend:
@@ -151,6 +195,155 @@ async def test_cancellation_acknowledges_and_stops_execution(tmp_path: Path) -> 
         backend.shutdown()
 
 
+async def test_chat_streams_ordered_deltas_and_persists_completed_turn(tmp_path: Path) -> None:
+    emitted: list[object] = []
+    runner = StreamingRunner()
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=None,
+        emit=emitted.append,
+        runner=runner,
+    )
+    dispatcher = Dispatcher(backend)
+    conversation_id = ""
+    try:
+        hello = await call(dispatcher, "system.hello", {})
+        assert hello["capabilities"]["streaming"] is True
+
+        result = await call(
+            dispatcher,
+            "chat.send",
+            {"text": "hello", "execution_id": "stream-1"},
+        )
+        conversation_id = result["conversation_id"]
+
+        deltas = [item for item in emitted if getattr(item, "event", None) == "chat.delta"]
+        assert [item.payload["sequence"] for item in deltas] == [0, 1]
+        assert [item.payload["delta"] for item in deltas] == ["streamed ", "reply"]
+        assert result["reply"] == "streamed reply for hello"
+        messages = await call(
+            dispatcher, "chat.history", {"conversation_id": result["conversation_id"]}
+        )
+        assert [message["role"] for message in messages["messages"]] == ["user", "assistant"]
+        assert messages["messages"][0]["provenance"]["status"] == "completed"
+        assert messages["messages"][0]["provenance"]["execution_id"] == "stream-1"
+        assert messages["messages"][1]["provenance"]["status"] == "completed"
+    finally:
+        backend.shutdown()
+
+    restarted = make_backend(tmp_path)
+    try:
+        messages = await call(
+            Dispatcher(restarted),
+            "chat.history",
+            {"conversation_id": conversation_id},
+        )
+        assert [message["role"] for message in messages["messages"]] == ["user", "assistant"]
+        assert messages["messages"][-1]["content"] == "streamed reply for hello"
+    finally:
+        restarted.shutdown()
+
+
+async def test_cancelled_stream_persists_interrupted_prompt_and_partial_reply(
+    tmp_path: Path,
+) -> None:
+    emitted: list[object] = []
+    runner = CancellableStreamingRunner()
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=None,
+        emit=emitted.append,
+        runner=runner,
+    )
+    dispatcher = Dispatcher(backend)
+    conversation_id = ""
+    try:
+        task = asyncio.create_task(
+            call_raw(
+                dispatcher,
+                "chat.send",
+                {"text": "slow", "execution_id": "stream-cancel"},
+                "req-stream",
+            )
+        )
+        await asyncio.wait_for(runner.started.wait(), timeout=1)
+        cancelled = await call(
+            dispatcher, "chat.cancel", {"execution_id": "stream-cancel"}, "req-stop"
+        )
+        assert cancelled["cancelled"] is True
+        response = await asyncio.wait_for(task, timeout=1)
+        assert response.error is not None
+        assert response.error.code == "CANCELLED"
+        assert any(getattr(item, "event", None) == "chat.cancelled" for item in emitted)
+
+        conversations = await call(dispatcher, "chat.conversations.list", {})
+        conversation_id = conversations["conversations"][0]["id"]
+        messages = await call(dispatcher, "chat.history", {"conversation_id": conversation_id})
+        assert [message["role"] for message in messages["messages"]] == ["user", "assistant"]
+        assert messages["messages"][0]["provenance"]["status"] == "interrupted"
+        assert messages["messages"][1]["content"] == "partial answer"
+        assert messages["messages"][1]["provenance"]["status"] == "interrupted"
+        assert messages["messages"][1]["provenance"]["partial"] is True
+    finally:
+        backend.shutdown()
+
+    restarted = make_backend(tmp_path)
+    try:
+        messages = await call(
+            Dispatcher(restarted),
+            "chat.history",
+            {"conversation_id": conversation_id},
+        )
+        assert messages["messages"][-1]["content"] == "partial answer"
+        assert messages["messages"][-1]["provenance"]["status"] == "interrupted"
+    finally:
+        restarted.shutdown()
+
+
+async def test_chat_provider_errors_are_specific_without_exception_details(
+    tmp_path: Path,
+) -> None:
+    class RejectedRunner:
+        async def run(self, goal: str, history: list[dict], context: str) -> str:
+            del goal, history, context
+            raise ConnectionError("private provider response")
+
+    backend = make_backend(tmp_path, runner=RejectedRunner())
+    try:
+        response = await call_raw(
+            Dispatcher(backend),
+            "chat.send",
+            {"text": "hello", "execution_id": "failed-provider"},
+        )
+        assert response.error is not None
+        assert response.error.code == "PROVIDER_ERROR"
+        assert "could not be reached" in response.error.message
+        assert "private provider response" not in response.error.message
+    finally:
+        backend.shutdown()
+
+
+async def test_restart_marks_an_unfinished_user_turn_interrupted(tmp_path: Path) -> None:
+    db_path = tmp_path / "reactor.db"
+    backend = Backend(db_path=db_path, config_path=None, runner=FakeRunner())
+    conversation_id = backend.chat.new_conversation("Interrupted")
+    backend.store.add_message(
+        conversation_id,
+        "user",
+        "request interrupted by process exit",
+        provenance={"kind": "user_input", "status": "in_progress", "execution_id": "old-run"},
+    )
+    backend.shutdown()
+
+    restarted = Backend(db_path=db_path, config_path=None, runner=FakeRunner())
+    try:
+        messages = restarted.store.list_messages(conversation_id)
+        assert messages[0]["provenance"]["status"] == "interrupted"
+        assert messages[0]["provenance"]["execution_id"] == "old-run"
+    finally:
+        restarted.shutdown()
+
+
 async def test_unknown_method_and_invalid_params(tmp_path: Path) -> None:
     backend = make_backend(tmp_path)
     dispatcher = Dispatcher(backend)
@@ -190,6 +383,56 @@ async def test_providers_tasks_and_integrations_are_real_reads(tmp_path: Path) -
         }
         connections = await call(dispatcher, "integrations.connections", {})
         assert connections["connections"] == []
+    finally:
+        backend.shutdown()
+
+
+async def test_provider_readiness_reports_missing_credentials_and_stream_capability(
+    tmp_path: Path,
+) -> None:
+    config_path = write_config(
+        tmp_path,
+        {
+            "models": {
+                "default": {
+                    "provider": "openrouter",
+                    "model": "configured-model",
+                    "api_key_env": "TEST_OPENROUTER_KEY",
+                    "capabilities": {"streaming": False},
+                }
+            }
+        },
+    )
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=str(config_path),
+        runner=StreamingRunner(),
+        env={},
+        load_env_file=False,
+    )
+    try:
+        status = await backend.provider_status()
+        assert status["configured"] is True
+        assert status["has_api_key"] is False
+        assert status["agent_runtime_available"] is True
+        assert status["streaming"] is False
+        assert status["api_key_env"] == "TEST_OPENROUTER_KEY"
+    finally:
+        backend.shutdown()
+
+    class DisabledStreamingRunner(StreamingRunner):
+        supports_streaming = False
+
+    backend = Backend(
+        db_path=tmp_path / "no-stream.db",
+        config_path=str(config_path),
+        runner=DisabledStreamingRunner(),
+        env={},
+        load_env_file=False,
+    )
+    try:
+        assert backend.streaming is False
+        assert (await backend.provider_status())["streaming"] is False
     finally:
         backend.shutdown()
 
@@ -279,17 +522,19 @@ async def test_sidecar_subprocess_roundtrip(tmp_path: Path) -> None:
         assert hello["result"]["protocol_version"] == 1
 
         ready_events = 0
-        while True:
-            try:
-                line = await asyncio.wait_for(process.stdout.readline(), timeout=0.1)
-            except TimeoutError:
-                break
+        while ready_events == 0:
+            line = await asyncio.wait_for(process.stdout.readline(), timeout=5)
             if not line:
                 break
             message = json.loads(line)
             if message.get("event") == "system.ready":
                 ready_events += 1
         assert ready_events == 1
+        try:
+            line = await asyncio.wait_for(process.stdout.readline(), timeout=0.1)
+        except TimeoutError:
+            line = b""
+        assert not line or json.loads(line).get("event") != "system.ready"
 
         listing = await request("chat.conversations.list", {}, "list-1")
         assert listing["result"]["conversations"] == []

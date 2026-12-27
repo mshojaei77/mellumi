@@ -5,15 +5,16 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
-from pydantic import Field
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+from pydantic import Field, PrivateAttr
 
 from reactmcp.agents.runtime import AgentRuntime, _extract_answer, _load_system_prompt
 from reactmcp.core.config import ModelProvider, ModelSettings, ReActMCPConfig, load_config
@@ -33,6 +34,8 @@ class ScriptedChatModel(BaseChatModel):
     script: list[AIMessage] = Field(default_factory=list)
     final: AIMessage | None = None
     delay: float = 0.0
+    streaming: bool = True
+    stream_parts: list[str] = Field(default_factory=list)
     seen_messages: list[list[Any]] = Field(default_factory=list)
     bound_tool_names: list[str] = Field(default_factory=list)
 
@@ -72,6 +75,21 @@ class ScriptedChatModel(BaseChatModel):
         if self.delay > 0:
             await asyncio.sleep(self.delay)
         return self._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+    async def _astream(
+        self,
+        messages: Any,
+        stop: Any = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        del run_manager
+        result = self._generate(messages, stop=stop, **kwargs)
+        content = result.generations[0].message.content
+        parts = self.stream_parts or ([content] if isinstance(content, str) else [])
+        for part in parts:
+            await asyncio.sleep(0)
+            yield ChatGenerationChunk(message=AIMessageChunk(content=part))
 
 
 class FakeMCPManager:
@@ -178,13 +196,14 @@ def _install_fakes(
         streaming: bool = False,
         require_tool_calling: bool = True,
     ) -> ScriptedChatModel:
-        del env, streaming
+        del env
         if build_calls is not None:
             build_calls.append(
                 {
                     "config_name": config_name,
                     "model": settings.model,
                     "require_tool_calling": require_tool_calling,
+                    "streaming": streaming,
                 }
             )
         return model
@@ -317,7 +336,12 @@ class TestRuntimeLifecycle:
         assert manager.closed is True
         assert manager_args == [{"servers": []}]
         assert build_calls == [
-            {"config_name": "default", "model": "test-model", "require_tool_calling": True}
+            {
+                "config_name": "default",
+                "model": "test-model",
+                "require_tool_calling": True,
+                "streaming": False,
+            }
         ]
 
         trace_path = Path(result.trace_path)
@@ -338,6 +362,92 @@ class TestRuntimeLifecycle:
         assert result.budget["max_usd"] == 1.0
         assert result.budget["unpriced_model_calls"] == 1
         assert result.budget["spent_usd"] == 0.0
+
+    async def test_observer_receives_real_model_stream_chunks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class RecordingObserver(BaseCallbackHandler):
+            def __init__(self) -> None:
+                super().__init__()
+                self.tokens: list[str] = []
+                self.discoveries: list[tuple[list[str], list[str]]] = []
+
+            def discovery(self, tools: list[str], failures: list[str]) -> None:
+                self.discoveries.append((tools, failures))
+
+            def on_llm_new_token(
+                self,
+                token: str,
+                *,
+                chunk: Any = None,
+                **kwargs: Any,
+            ) -> None:
+                del chunk, kwargs
+                if token:
+                    self.tokens.append(token)
+
+        config = _config(tmp_path, decisions={"enabled": False})
+        parts = [GOOD_ANSWER[:18], GOOD_ANSWER[18:51], GOOD_ANSWER[51:]]
+        model = ScriptedChatModel(script=[AIMessage(content=GOOD_ANSWER)], stream_parts=parts)
+        manager = FakeMCPManager()
+        build_calls: list[dict[str, Any]] = []
+        _install_fakes(monkeypatch, model=model, manager=manager, build_calls=build_calls)
+        observer = RecordingObserver()
+
+        result = await AgentRuntime(config).run("Say hello", observer=observer)
+
+        assert result.status == "ok", result.error
+        assert result.answer == GOOD_ANSWER
+        assert observer.tokens == parts
+        assert observer.discoveries == [([], [])]
+        assert build_calls[0]["streaming"] is True
+
+    async def test_cancelling_agent_stream_closes_the_active_model_stream(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class BlockingStreamingModel(ScriptedChatModel):
+            _started: asyncio.Event = PrivateAttr(default_factory=asyncio.Event)
+            _cancelled: bool = PrivateAttr(default=False)
+
+            async def _astream(
+                self,
+                messages: Any,
+                stop: Any = None,
+                run_manager: Any = None,
+                **kwargs: Any,
+            ) -> AsyncIterator[ChatGenerationChunk]:
+                del messages, stop, run_manager, kwargs
+                self._started.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    self._cancelled = True
+                    raise
+                yield ChatGenerationChunk(message=AIMessageChunk(content="unreachable"))
+
+            async def wait_started(self) -> None:
+                await self._started.wait()
+
+            @property
+            def was_cancelled(self) -> bool:
+                return self._cancelled
+
+        class Observer(BaseCallbackHandler):
+            def discovery(self, _tools: list[str], _failures: list[str]) -> None:
+                return
+
+        config = _config(tmp_path, decisions={"enabled": False})
+        model = BlockingStreamingModel()
+        manager = FakeMCPManager()
+        _install_fakes(monkeypatch, model=model, manager=manager)
+        task = asyncio.create_task(AgentRuntime(config).run("Wait", observer=Observer()))
+        await asyncio.wait_for(model.wait_started(), timeout=1)
+
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert model.was_cancelled is True
 
     async def test_tracing_disabled_produces_no_trace_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -492,7 +602,12 @@ class TestRuntimeLifecycle:
         assert result.model_config_name == "alt"
         assert result.model == "alt-model"
         assert build_calls == [
-            {"config_name": "alt", "model": "alt-model", "require_tool_calling": True}
+            {
+                "config_name": "alt",
+                "model": "alt-model",
+                "require_tool_calling": True,
+                "streaming": False,
+            }
         ]
         assert result.trace_path is not None
         events = read_trace(result.trace_path)

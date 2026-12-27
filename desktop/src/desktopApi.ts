@@ -16,6 +16,7 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   created_at: string;
+  status?: "in_progress" | "completed" | "interrupted" | "failed";
 }
 
 export interface ChatResult {
@@ -106,6 +107,12 @@ export async function getProviderStatus(): Promise<ProviderStatus> {
     }
     status.has_api_key = value.has_api_key;
   }
+  if (value.agent_runtime_available !== undefined) {
+    if (typeof value.agent_runtime_available !== "boolean") {
+      throw new Error("The backend returned an invalid provider status.");
+    }
+    status.agent_runtime_available = value.agent_runtime_available;
+  }
   if (value.streaming !== undefined) {
     if (typeof value.streaming !== "boolean") {
       throw new Error("The backend returned an invalid provider status.");
@@ -177,12 +184,27 @@ export async function loadMessages(conversationId: string): Promise<ChatMessage[
     ) {
       throw new Error("The backend returned invalid conversation messages.");
     }
+    const provenance = value.provenance;
+    if (provenance !== undefined && !isRecord(provenance)) {
+      throw new Error("The backend returned invalid conversation messages.");
+    }
+    const status = isRecord(provenance) ? provenance.status : undefined;
+    if (
+      status !== undefined &&
+      status !== "in_progress" &&
+      status !== "completed" &&
+      status !== "interrupted" &&
+      status !== "failed"
+    ) {
+      throw new Error("The backend returned invalid conversation messages.");
+    }
     return {
       id: value.id,
       conversation_id: value.conversation_id,
       role: value.role,
       content: value.content,
       created_at: value.created_at,
+      ...(status ? { status } : {}),
     };
   });
 }

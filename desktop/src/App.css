@@ -462,6 +462,17 @@ textarea:focus-visible,
   font-variant-numeric: tabular-nums;
 }
 
+.message-state {
+  color: #626d70;
+  font-size: 10px;
+}
+
+.streaming-message {
+  display: flex;
+  justify-content: flex-start;
+  margin-bottom: 12px;
+}
+
 .message-block > p {
   margin: 0;
   color: #333a3c;

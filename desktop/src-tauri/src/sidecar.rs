@@ -278,7 +278,26 @@ impl RpcClient {
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
-        self.request_internal(method, params, false).await
+        let execution_id = if method == "chat.send" {
+            params
+                .get("execution_id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        } else {
+            None
+        };
+        let response = self.request_internal(method, params, false).await;
+        if response
+            .as_ref()
+            .is_err_and(|error| error == "request timed out")
+        {
+            if let Some(execution_id) = execution_id {
+                let _ = self
+                    .request_internal("chat.cancel", json!({"execution_id": execution_id}), false)
+                    .await;
+            }
+        }
+        response
     }
 
     async fn request_internal(
@@ -320,7 +339,7 @@ impl RpcClient {
             stdin.flush().await
         };
         let response = match tokio::time::timeout(Duration::from_secs(3), write).await {
-            Ok(Ok(())) => match tokio::time::timeout(Duration::from_secs(30), rx).await {
+            Ok(Ok(())) => match tokio::time::timeout(rpc_timeout(method), rx).await {
                 Ok(Ok(result)) => result,
                 Ok(Err(_)) => Err("sidecar closed the response channel".into()),
                 Err(_) => Err("request timed out".into()),
@@ -374,10 +393,31 @@ impl RpcClient {
     }
 }
 
+fn rpc_timeout(method: &str) -> Duration {
+    if method == "chat.send" {
+        Duration::from_secs(360)
+    } else {
+        Duration::from_secs(30)
+    }
+}
+
 async fn fail_pending(inner: &Inner, message: &str) {
     let pending = std::mem::take(&mut *inner.pending.lock().await);
     for (_, sender) in pending {
         let _ = sender.send(Err(message.to_string()));
+    }
+}
+
+#[cfg(test)]
+mod rpc_timeout_tests {
+    use super::rpc_timeout;
+    use std::time::Duration;
+
+    #[test]
+    fn chat_send_outlives_the_agent_run_deadline_and_other_calls_stay_bounded() {
+        assert_eq!(rpc_timeout("chat.send"), Duration::from_secs(360));
+        assert_eq!(rpc_timeout("chat.cancel"), Duration::from_secs(30));
+        assert_eq!(rpc_timeout("system.health"), Duration::from_secs(30));
     }
 }
 

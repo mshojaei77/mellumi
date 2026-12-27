@@ -5,6 +5,7 @@ interface MessageTimelineProps {
   messages: ChatMessage[];
   pending: boolean;
   activity: string;
+  streamingText: string;
   conversationTitle?: string;
 }
 
@@ -14,11 +15,21 @@ function timeLabel(value: string): string {
   return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(date);
 }
 
+function messageState(message: ChatMessage): string | undefined {
+  if (!message.status || message.status === "completed") return undefined;
+  if (message.status === "in_progress") return "Sending";
+  if (message.role === "user") {
+    return message.status === "interrupted" ? "Interrupted before reply" : "Request failed";
+  }
+  return message.status === "interrupted" ? "Interrupted · partial" : "Incomplete";
+}
+
 export default function MessageTimeline(props: MessageTimelineProps) {
   let body: HTMLElement | undefined;
 
   createEffect(() => {
     void props.messages.length;
+    void props.streamingText;
     if (body) body.scrollTop = body.scrollHeight;
   });
 
@@ -41,6 +52,9 @@ export default function MessageTimeline(props: MessageTimelineProps) {
                 <article class="message-block">
                   <header class="message-heading">
                     <h2>{message.role === "user" ? "You" : "ReActor"}</h2>
+                    <Show when={messageState(message)}>
+                      {(state) => <span class="message-state">{state()}</span>}
+                    </Show>
                     <time datetime={message.created_at}>{timeLabel(message.created_at)}</time>
                   </header>
                   <p dir="auto">{message.content}</p>
@@ -49,6 +63,18 @@ export default function MessageTimeline(props: MessageTimelineProps) {
             )}
           </For>
         </ol>
+      </Show>
+
+      <Show when={props.streamingText}>
+        <div class="streaming-message">
+          <article class="message-block">
+            <header class="message-heading">
+              <h2>ReActor</h2>
+              <span class="message-state">Streaming</span>
+            </header>
+            <p dir="auto">{props.streamingText}</p>
+          </article>
+        </div>
       </Show>
 
       <Show when={props.pending}>

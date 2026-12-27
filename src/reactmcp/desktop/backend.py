@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import os
 import platform
 import sys
@@ -21,6 +22,7 @@ from reactmcp.personal import (
     PersonalStore,
     TaskStore,
 )
+from reactmcp.personal.assistant import AgentTurnError
 from reactmcp.personal.sessions import TurnRunner
 from reactmcp.personal.storage import default_db_path
 
@@ -28,7 +30,6 @@ Emitter = Callable[[object], None]
 
 
 class Backend:
-    streaming = False
     task_engine_active = False
 
     def request_shutdown(self) -> None:
@@ -60,6 +61,7 @@ class Backend:
         self._stores_closed = False
 
         self.store = PersonalStore(self.db_path)
+        self.store.interrupt_in_progress_turns()
         self.tasks = TaskStore(self.db_path)
         self.integrations = IntegrationStore(self.db_path)
         self.chat = ChatService(
@@ -74,6 +76,13 @@ class Backend:
             memory_limit=self._memory_limit,
         )
 
+    @property
+    def streaming(self) -> bool:
+        runner = self.chat._runner
+        if not callable(getattr(runner, "run_stream", None)):
+            return False
+        return bool(getattr(runner, "supports_streaming", True))
+
     # ------------------------------------------------------------------
     def _emit_event(
         self, name: str, payload: dict[str, Any], *, correlation_id: str | None = None
@@ -87,6 +96,43 @@ class Backend:
             f"[desktop] {method}: {type(exc).__name__}",
             file=sys.stderr,
             flush=True,
+        )
+
+    def public_error(self, method: str, exc: BaseException) -> tuple[str, str]:
+        if method != "chat.send":
+            return "INTERNAL_ERROR", "The request could not be completed."
+        if isinstance(exc, AgentTurnError):
+            return "PROVIDER_ERROR", exc.public_message
+
+        type_name = type(exc).__name__
+        connection_message = (
+            "The configured model provider could not be reached. "
+            "Check the endpoint and network connection."
+        )
+        credential_message = (
+            "The configured provider rejected its credential. "
+            "Check the credential reference in your local configuration."
+        )
+        messages = {
+            "APIConnectionError": connection_message,
+            "ConnectError": connection_message,
+            "ConnectionError": connection_message,
+            "AuthenticationError": credential_message,
+            "PermissionDeniedError": credential_message,
+            "RateLimitError": (
+                "The configured model provider is rate-limiting requests. Try again later."
+            ),
+            "APITimeoutError": (
+                "The configured model provider timed out. Try again if appropriate."
+            ),
+            "TimeoutError": "The configured model provider timed out. Try again if appropriate.",
+            "ConfigurationError": (
+                "The model configuration could not be loaded. Check the local configuration file."
+            ),
+        }
+        return "PROVIDER_ERROR", messages.get(
+            type_name,
+            "The configured model request failed. Check the provider configuration and try again.",
         )
 
     def new_id(self) -> str:
@@ -136,11 +182,6 @@ class Backend:
             raise ValueError("Execution ID already active")
         self._executions[execution_id] = task
         self._emit_event(
-            "chat.started",
-            {"execution_id": execution_id, "preview": text[:200]},
-            correlation_id=execution_id,
-        )
-        self._emit_event(
             "chat.activity",
             {"execution_id": execution_id, "phase": "preparing", "label": "Preparing your answer"},
             correlation_id=execution_id,
@@ -148,10 +189,37 @@ class Backend:
         try:
             if conversation_id is None:
                 conversation_id = self.chat.new_conversation(text[:64])
+
+            sequence = 0
+
+            def emit_delta(delta: str) -> None:
+                nonlocal sequence
+                # Keep each line comfortably below the 1 MiB IPC frame limit.
+                for start in range(0, len(delta), 16_384):
+                    piece = delta[start : start + 16_384]
+                    self._emit_event(
+                        "chat.delta",
+                        {
+                            "execution_id": execution_id,
+                            "conversation_id": conversation_id,
+                            "sequence": sequence,
+                            "delta": piece,
+                        },
+                        correlation_id=execution_id,
+                    )
+                    sequence += 1
+
+            self._emit_event(
+                "chat.started",
+                {"execution_id": execution_id, "conversation_id": conversation_id},
+                correlation_id=execution_id,
+            )
             result = await self.chat.send(
                 conversation_id,
                 text,
                 include_memory=include_memory,
+                execution_id=execution_id,
+                on_delta=emit_delta if self.streaming else None,
             )
             self._emit_event(
                 "chat.completed",
@@ -184,12 +252,14 @@ class Backend:
             )
             raise
         except Exception as exc:
+            error_code, public_message = self.public_error("chat.send", exc)
             self._emit_event(
                 "chat.failed",
                 {
                     "execution_id": execution_id,
                     "conversation_id": conversation_id,
-                    "error": type(exc).__name__,
+                    "error_code": error_code,
+                    "error": public_message,
                 },
                 correlation_id=execution_id,
             )
@@ -301,6 +371,7 @@ class Backend:
             "api_key_env": env_name,
             "has_api_key": has_key,
             "base_url": model.resolved_base_url,
+            "agent_runtime_available": _agent_extra_installed(),
             "streaming": self.streaming and model.capabilities.streaming,
         }
 
@@ -331,6 +402,22 @@ class Backend:
         self._shutting_down = True
         for task in list(self._executions.values()):
             task.cancel()
+        self._close_stores()
+
+    async def aclose(self) -> None:
+        if self._stores_closed:
+            return
+        self._shutting_down = True
+        tasks = list(self._executions.values())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._close_stores()
+
+    def _close_stores(self) -> None:
+        if self._stores_closed:
+            return
         for store in (self.store, self.tasks, self.integrations):
             with suppress(Exception):
                 store.close()
@@ -338,9 +425,7 @@ class Backend:
 
 
 def _agent_extra_installed() -> bool:
-    try:
-        import langchain  # noqa: F401
-        import langgraph  # noqa: F401
-    except Exception:
-        return False
-    return True
+    return all(
+        importlib.util.find_spec(package) is not None
+        for package in ("langchain", "langchain_openai", "langgraph")
+    )

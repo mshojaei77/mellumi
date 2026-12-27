@@ -77,10 +77,11 @@ class Dispatcher:
             return fail(request.id, "CANCELLED", "request cancelled")
         except Exception as exc:
             self._backend.log_error(request.method, exc)
+            code, message = self._backend.public_error(request.method, exc)
             return fail(
                 request.id,
-                "INTERNAL_ERROR",
-                "internal backend error",
+                code,
+                message,
                 data={"method": request.method},
             )
 

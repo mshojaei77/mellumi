@@ -2,9 +2,97 @@
 
 from __future__ import annotations
 
+import importlib.util
+from collections.abc import Callable
 from typing import Any
+from uuid import UUID
+
+from langchain_core.outputs import ChatGenerationChunk, GenerationChunk
 
 from reactmcp.personal.sessions import TurnRunner
+
+
+class AgentTurnError(RuntimeError):
+    """A safe, user-facing failure from the configured agent/model run."""
+
+    def __init__(self, category: str, message: str) -> None:
+        super().__init__(message)
+        self.category = category
+        self.public_message = message
+
+
+def _failure_category(error: object) -> str:
+    error_text = str(error).strip()
+    type_name = error_text.partition(":")[0].strip()
+    if error_text.casefold().startswith("run timed out after "):
+        return "timeout"
+    if type_name in {"APIConnectionError", "ConnectError", "ConnectionError"}:
+        return "connection"
+    if type_name in {
+        "AuthenticationError",
+        "PermissionDeniedError",
+        "APIKeyError",
+        "MissingCredentialError",
+    }:
+        return "credential"
+    if type_name == "RateLimitError":
+        return "rate_limit"
+    if type_name in {"APITimeoutError", "TimeoutError", "ReadTimeout"}:
+        return "timeout"
+    if type_name in {"BadRequestError", "NotFoundError", "NotImplementedError"}:
+        return "model"
+    if type_name == "BudgetExceededError":
+        return "budget"
+    if type_name in {"ModelCallLimitExceededError", "ToolCallLimitExceededError"}:
+        return "limit"
+    return "provider"
+
+
+def _failure_message(category: str) -> str:
+    return {
+        "connection": (
+            "Could not connect to the configured model provider. "
+            "Check the endpoint and network connection."
+        ),
+        "credential": (
+            "The configured provider rejected its credential. "
+            "Check the credential reference in your local configuration."
+        ),
+        "rate_limit": "The configured model provider is rate-limiting requests. Try again later.",
+        "timeout": "The request timed out. Try again if appropriate.",
+        "model": (
+            "The configured model or request is unavailable. Check the model name and capabilities."
+        ),
+        "budget": "The request reached its configured spending limit.",
+        "limit": "The agent reached its configured execution limit.",
+    }.get(
+        category,
+        "The configured model request failed. Check the provider configuration and try again.",
+    )
+
+
+def _public_text(token: str, chunk: Any) -> str:
+    message = getattr(chunk, "message", None)
+    if message is None:
+        return ""
+    if getattr(message, "tool_call_chunks", None):
+        return ""
+    content = getattr(message, "content", None)
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    pieces: list[str] = []
+    for block in content:
+        if isinstance(block, str):
+            pieces.append(block)
+        elif (
+            isinstance(block, dict)
+            and block.get("type") in {"text", "output_text"}
+            and isinstance(block.get("text"), str)
+        ):
+            pieces.append(block["text"])
+    return "".join(pieces)
 
 
 class AgentTurnRunner(TurnRunner):
@@ -32,6 +120,13 @@ class AgentTurnRunner(TurnRunner):
         self._config: Any | None = None
         self._runtime: Any | None = None
 
+    @property
+    def supports_streaming(self) -> bool:
+        return all(
+            importlib.util.find_spec(package) is not None
+            for package in ("langchain", "langchain_openai", "langgraph")
+        )
+
     def _ensure_runtime(self) -> Any:
         if self._runtime is None:
             from reactmcp.agents.runtime import AgentRuntime
@@ -51,15 +146,77 @@ class AgentTurnRunner(TurnRunner):
         history: list[dict[str, Any]],
         context: str,
     ) -> str:
+        return await self._run(goal, history, context)
+
+    async def run_stream(
+        self,
+        goal: str,
+        history: list[dict[str, Any]],
+        context: str,
+        *,
+        on_delta: Callable[[str], None],
+    ) -> str:
+        try:
+            from langchain_core.callbacks import BaseCallbackHandler
+        except ImportError as exc:
+            raise AgentTurnError(
+                "provider",
+                "Streaming is unavailable because the agent runtime is not installed.",
+            ) from exc
+
+        class DeltaObserver(BaseCallbackHandler):
+            run_inline = True
+
+            def discovery(self, _tools: list[str], _failures: list[str]) -> None:
+                return
+
+            def on_llm_new_token(
+                self,
+                token: str | list[str | dict[str, Any]],
+                *,
+                chunk: GenerationChunk | ChatGenerationChunk | None = None,
+                run_id: UUID,
+                parent_run_id: UUID | None = None,
+                tags: list[str] | None = None,
+                **kwargs: Any,
+            ) -> None:
+                del run_id, parent_run_id, tags, kwargs
+                if not isinstance(token, str):
+                    return
+                public_text = _public_text(token, chunk)
+                if public_text:
+                    on_delta(public_text)
+
+        return await self._run(goal, history, context, observer=DeltaObserver())
+
+    async def _run(
+        self,
+        goal: str,
+        history: list[dict[str, Any]],
+        context: str,
+        *,
+        observer: Any = None,
+    ) -> str:
         runtime = self._ensure_runtime()
         prompt = f"{context}\n\nUser: {goal}" if context else goal
         result = await runtime.run(
             prompt,
             profile=self._profile,
             max_usd=self._max_usd,
+            observer=observer,
         )
         answer = str(getattr(result, "answer", "") or "").strip()
+        status = getattr(result, "status", "unknown")
+        if status == "budget_exceeded":
+            category = "budget"
+            raise AgentTurnError(category, _failure_message(category))
+        if status == "error":
+            category = _failure_category(getattr(result, "error", ""))
+            raise AgentTurnError(category, _failure_message(category))
         if not answer:
-            status = getattr(result, "status", "unknown")
-            raise RuntimeError(f"assistant produced no answer (status={status})")
+            raise AgentTurnError(
+                "provider",
+                "The configured model completed without a usable answer; "
+                "the agent returned no answer.",
+            )
         return answer
