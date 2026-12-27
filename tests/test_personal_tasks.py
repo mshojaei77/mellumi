@@ -817,3 +817,14 @@ def test_compute_next_run_daily_and_weekly() -> None:
         NOW + timedelta(seconds=1),
     )
     assert once is None
+
+
+def test_interval_schedule_with_end_before_anchor_has_no_run() -> None:
+    schedule = {
+        "kind": "interval",
+        "anchor": (NOW + timedelta(hours=2)).isoformat(),
+        "interval_seconds": 60,
+        "until": (NOW + timedelta(hours=1)).isoformat(),
+    }
+
+    assert compute_next_run(schedule, NOW, until=NOW + timedelta(hours=1)) is None

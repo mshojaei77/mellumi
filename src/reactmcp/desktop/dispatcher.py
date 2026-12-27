@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, time
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from reactmcp.desktop.backend import Backend
 from reactmcp.desktop.protocol import (
@@ -59,6 +61,9 @@ class Dispatcher:
         self.register("provider.credential.delete", self._provider_credential_delete)
         self.register("task.list", self._task_list)
         self.register("task.get", self._task_get)
+        self.register("task.create", self._task_create)
+        self.register("task.approve", self._task_approve)
+        self.register("task.reject", self._task_reject)
         self.register("task.cancel", self._task_cancel)
         self.register("approval.respond", self._approval_respond)
         self.register("integrations.catalog", self._integrations_catalog)
@@ -237,6 +242,123 @@ class Dispatcher:
         if task is None:
             raise InvalidParams(f"unknown task: {task_id}")
         return {"task": task}
+
+    @staticmethod
+    def _task_timestamp(value: Any, name: str) -> str:
+        if not isinstance(value, str) or not value:
+            raise InvalidParams(f"{name} must be a timezone-aware ISO timestamp")
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError as exc:
+            raise InvalidParams(f"{name} must be a timezone-aware ISO timestamp") from exc
+        if parsed.utcoffset() is None:
+            raise InvalidParams(f"{name} must include a timezone")
+        return parsed.astimezone(UTC).isoformat()
+
+    @classmethod
+    def _task_schedule(cls, params: dict[str, Any]) -> dict[str, Any]:
+        value = params.get("schedule")
+        if not isinstance(value, dict):
+            raise InvalidParams("schedule must be an object")
+        kind = value.get("kind")
+        required: set[str]
+        allowed: set[str]
+        if kind == "once":
+            required, allowed = {"kind", "at"}, {"kind", "at"}
+        elif kind == "interval":
+            required, allowed = (
+                {"kind", "anchor", "interval_seconds"},
+                {"kind", "anchor", "interval_seconds", "until"},
+            )
+        elif kind == "daily":
+            required, allowed = {"kind", "at"}, {"kind", "at", "timezone", "until"}
+        elif kind == "weekly":
+            required, allowed = (
+                {"kind", "at", "weekday"},
+                {"kind", "at", "weekday", "timezone", "until"},
+            )
+        else:
+            raise InvalidParams("schedule kind must be once, interval, daily, or weekly")
+
+        missing = required - set(value)
+        extra = set(value) - allowed
+        if missing:
+            raise InvalidParams(f"schedule is missing: {', '.join(sorted(missing))}")
+        if extra:
+            raise InvalidParams(f"schedule contains unsupported fields: {', '.join(sorted(extra))}")
+
+        schedule: dict[str, Any] = {"kind": kind}
+        if kind == "once":
+            schedule["at"] = cls._task_timestamp(value["at"], "schedule.at")
+        elif kind == "interval":
+            interval = value["interval_seconds"]
+            if (
+                not isinstance(interval, int)
+                or isinstance(interval, bool)
+                or not 1 <= interval <= 31_536_000
+            ):
+                raise InvalidParams("schedule.interval_seconds must be between 1 and 31536000")
+            schedule["anchor"] = cls._task_timestamp(value["anchor"], "schedule.anchor")
+            schedule["interval_seconds"] = interval
+        else:
+            raw_time = value["at"]
+            if not isinstance(raw_time, str):
+                raise InvalidParams("schedule.at must be a local time")
+            try:
+                parsed_time = time.fromisoformat(raw_time)
+            except ValueError as exc:
+                raise InvalidParams("schedule.at must be a local time") from exc
+            if parsed_time.tzinfo is not None:
+                raise InvalidParams("schedule.at must not include a timezone")
+            schedule["at"] = parsed_time.isoformat()
+            timezone = value.get("timezone", "UTC")
+            if not isinstance(timezone, str) or not timezone:
+                raise InvalidParams("schedule.timezone must be a valid time zone")
+            try:
+                ZoneInfo(timezone)
+            except ZoneInfoNotFoundError as exc:
+                raise InvalidParams("schedule.timezone must be a valid time zone") from exc
+            schedule["timezone"] = timezone
+            if kind == "weekly":
+                weekday = value["weekday"]
+                if (
+                    not isinstance(weekday, int)
+                    or isinstance(weekday, bool)
+                    or not 0 <= weekday <= 6
+                ):
+                    raise InvalidParams("schedule.weekday must be between 0 and 6")
+                schedule["weekday"] = weekday
+
+        if "until" in value:
+            schedule["until"] = cls._task_timestamp(value["until"], "schedule.until")
+        return schedule
+
+    async def _task_create(self, params: dict[str, Any]) -> dict[str, Any]:
+        prompt = self._require_str(params, "prompt")
+        if len(prompt) > 32_768:
+            raise InvalidParams("prompt must be at most 32768 characters")
+        requires_approval = params.get("requires_approval", False)
+        if not isinstance(requires_approval, bool):
+            raise InvalidParams("requires_approval must be a boolean")
+        return await self._backend.task_create(
+            prompt,
+            self._task_schedule(params),
+            requires_approval=requires_approval,
+        )
+
+    async def _task_approve(self, params: dict[str, Any]) -> dict[str, Any]:
+        task_id = self._require_str(params, "task_id")
+        approved = await self._backend.task_approve(task_id)
+        if not approved:
+            raise InvalidParams("task is not waiting for approval")
+        return {"task_id": task_id, "approved": True}
+
+    async def _task_reject(self, params: dict[str, Any]) -> dict[str, Any]:
+        task_id = self._require_str(params, "task_id")
+        rejected = await self._backend.task_reject(task_id)
+        if not rejected:
+            raise InvalidParams("task is not waiting for approval")
+        return {"task_id": task_id, "rejected": True}
 
     async def _task_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
         task_id = self._require_str(params, "task_id")

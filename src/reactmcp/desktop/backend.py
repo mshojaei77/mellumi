@@ -550,6 +550,36 @@ class Backend:
     async def task_get(self, task_id: str) -> dict[str, Any] | None:
         return self.tasks.get_task(task_id)
 
+    async def task_create(
+        self,
+        prompt: str,
+        schedule: dict[str, Any],
+        *,
+        requires_approval: bool,
+    ) -> dict[str, Any]:
+        if not self.task_engine_active:
+            raise RuntimeError("the background task engine is not active")
+        task_id = self.tasks.create_task(
+            prompt=prompt,
+            schedule=schedule,
+            runner="agent",
+            requires_approval=requires_approval,
+        )
+        task = self.tasks.get_task(task_id)
+        if task is None:
+            raise RuntimeError("the created task could not be loaded")
+        self._task_engine.wake()
+        return {"task_id": task_id, "task": task}
+
+    async def task_approve(self, task_id: str) -> bool:
+        approved = self.tasks.approve_task(task_id)
+        if approved:
+            self._task_engine.wake()
+        return approved
+
+    async def task_reject(self, task_id: str) -> bool:
+        return self.tasks.reject_task(task_id, "rejected from desktop")
+
     async def task_cancel(self, task_id: str) -> bool:
         cancelled = self.tasks.cancel_task(task_id, "cancelled from desktop")
         if cancelled:

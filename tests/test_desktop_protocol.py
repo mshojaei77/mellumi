@@ -8,7 +8,7 @@ import os
 import sys
 import types
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -522,6 +522,171 @@ async def test_providers_tasks_and_integrations_are_real_reads(tmp_path: Path) -
         assert connections["connections"] == []
     finally:
         backend.shutdown()
+
+
+async def test_task_create_dispatch_runs_and_persists_a_one_time_task(tmp_path: Path) -> None:
+    runner = FakeRunner(reply="scheduled result")
+    backend = make_backend(tmp_path, runner=runner)
+    dispatcher = Dispatcher(backend)
+    due_at = datetime.now(UTC) + timedelta(seconds=1)
+    try:
+        await backend.start()
+        created = await call(
+            dispatcher,
+            "task.create",
+            {
+                "prompt": "Prepare the daily brief",
+                "schedule": {"kind": "once", "at": due_at.isoformat()},
+            },
+        )
+        task_id = created["task_id"]
+        assert created["task"]["state"] == "pending"
+        for _ in range(300):
+            task = backend.tasks.get_task(task_id)
+            if task is not None and task["state"] == "completed":
+                break
+            await asyncio.sleep(0.01)
+        assert task is not None
+        assert task["state"] == "completed"
+        assert task["last_result"] == "scheduled result"
+        assert runner.calls == ["Prepare the daily brief"]
+
+        invalid = await call_raw(
+            dispatcher,
+            "task.create",
+            {
+                "prompt": "reject malformed schedule",
+                "schedule": {"kind": "once", "at": "not-a-timestamp"},
+            },
+        )
+        assert invalid.error is not None
+        assert invalid.error.code == "INVALID_PARAMS"
+    finally:
+        await backend.stop()
+
+
+async def test_approval_gated_task_waits_until_approved_or_rejected(tmp_path: Path) -> None:
+    runner = FakeRunner(reply="approved result")
+    backend = make_backend(tmp_path, runner=runner)
+    dispatcher = Dispatcher(backend)
+    try:
+        await backend.start()
+        approved_due_at = datetime.now(UTC) + timedelta(seconds=1)
+        approved = await call(
+            dispatcher,
+            "task.create",
+            {
+                "prompt": "Run only after review",
+                "schedule": {"kind": "once", "at": approved_due_at.isoformat()},
+                "requires_approval": True,
+            },
+        )
+        approved_id = approved["task_id"]
+        assert approved["task"]["state"] == "waiting_approval"
+        await asyncio.sleep(0.05)
+        assert runner.calls == []
+
+        response = await call(dispatcher, "task.approve", {"task_id": approved_id})
+        assert response["approved"] is True
+        for _ in range(300):
+            task = backend.tasks.get_task(approved_id)
+            if task is not None and task["state"] == "completed":
+                break
+            await asyncio.sleep(0.01)
+        assert task is not None
+        assert task["state"] == "completed"
+
+        rejected_due_at = datetime.now(UTC) + timedelta(seconds=1)
+        rejected = await call(
+            dispatcher,
+            "task.create",
+            {
+                "prompt": "Reject before dispatch",
+                "schedule": {"kind": "once", "at": rejected_due_at.isoformat()},
+                "requires_approval": True,
+            },
+        )
+        rejected_id = rejected["task_id"]
+        response = await call(dispatcher, "task.reject", {"task_id": rejected_id})
+        assert response["rejected"] is True
+        assert backend.tasks.get_task(rejected_id)["state"] == "cancelled"
+        assert runner.calls == ["Run only after review"]
+    finally:
+        await backend.stop()
+
+
+async def test_task_dispatch_accepts_supported_recurrence_schedules_and_rejects_bad_fields(
+    tmp_path: Path,
+) -> None:
+    backend = make_backend(tmp_path, runner=FakeRunner())
+    dispatcher = Dispatcher(backend)
+    now = datetime.now(UTC)
+    due_at = (now + timedelta(seconds=2)).isoformat()
+    schedules = [
+        {"kind": "once", "at": due_at},
+        {
+            "kind": "interval",
+            "anchor": due_at,
+            "interval_seconds": 3600,
+            "until": (now + timedelta(days=2)).isoformat(),
+        },
+        {
+            "kind": "daily",
+            "at": "09:30",
+            "timezone": "UTC",
+            "until": (now + timedelta(days=2)).isoformat(),
+        },
+        {
+            "kind": "weekly",
+            "at": "09:30",
+            "weekday": 0,
+            "timezone": "UTC",
+        },
+    ]
+    try:
+        await backend.start()
+        created = [
+            await call(
+                dispatcher,
+                "task.create",
+                {
+                    "prompt": f"schedule {index}",
+                    "schedule": schedule,
+                    "requires_approval": True,
+                },
+            )
+            for index, schedule in enumerate(schedules)
+        ]
+        assert [item["task"]["state"] for item in created] == ["waiting_approval"] * 4
+        assert len(await backend.task_list(limit=10)) == 4
+
+        invalid_schedules = [
+            {"kind": "once", "at": "2026-12-27T09:00:00"},
+            {"kind": "interval", "anchor": due_at, "interval_seconds": True},
+            {
+                "kind": "interval",
+                "anchor": due_at,
+                "interval_seconds": 60,
+                "until": (now - timedelta(seconds=1)).isoformat(),
+            },
+            {"kind": "daily", "at": "09:30", "timezone": "No/SuchZone"},
+            {"kind": "weekly", "at": "09:30", "weekday": 7},
+            {"kind": "once", "at": due_at, "unexpected": True},
+        ]
+        for schedule in invalid_schedules:
+            response = await call_raw(
+                dispatcher,
+                "task.create",
+                {
+                    "prompt": "must not be created",
+                    "schedule": schedule,
+                },
+            )
+            assert response.error is not None
+            assert response.error.code == "INVALID_PARAMS"
+        assert len(await backend.task_list(limit=10)) == 4
+    finally:
+        await backend.stop()
 
 
 async def test_task_engine_runs_background_work_without_blocking_foreground_chat(

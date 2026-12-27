@@ -154,6 +154,8 @@ def compute_next_run(
         if interval <= 0:
             raise ValueError("interval_seconds must be positive")
         if after < anchor:
+            if until is not None and anchor > until:
+                return None
             return anchor
         offset = int((after - anchor).total_seconds() // interval) + 1
         candidate = anchor + timedelta(seconds=offset * interval)
@@ -246,7 +248,9 @@ class TaskStore(PersonalStore):
             raise ValueError("schedule must be an object with a kind")
 
         current = now or datetime.now(UTC)
-        next_run = compute_next_run(schedule, current)
+        until_value = schedule.get("until")
+        until = _parse_iso(str(until_value)) if until_value else None
+        next_run = compute_next_run(schedule, current, until=until)
         if next_run is None:
             raise ValueError("schedule has no future run")
 
