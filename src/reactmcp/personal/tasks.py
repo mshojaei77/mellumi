@@ -332,10 +332,10 @@ class TaskStore(PersonalStore):
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id, task_id, from_state, to_state, reason, created_at "
-                "FROM task_events WHERE task_id = ? ORDER BY id LIMIT ?",
+                "FROM task_events WHERE task_id = ? ORDER BY id DESC LIMIT ?",
                 (task_id, limit),
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [dict(row) for row in reversed(rows)]
 
     def _record_event(
         self,
@@ -559,6 +559,35 @@ class TaskStore(PersonalStore):
                 )
                 return True
             return False
+
+    def retry_task(
+        self,
+        task_id: str,
+        *,
+        allow_side_effects: bool = False,
+        now: datetime | None = None,
+    ) -> bool:
+        """Retry an exhausted failed task, requiring consent for non-idempotent work."""
+        current = now or datetime.now(UTC)
+        with self._transaction() as conn:
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            if row is None or row["state"] != "failed":
+                return False
+            if not (bool(row["idempotent"]) or allow_side_effects):
+                raise ValueError(
+                    "failed task may have side effects; "
+                    "pass allow_side_effects=True only after reviewing the outcome"
+                )
+            conn.execute(
+                "UPDATE tasks SET state = 'pending', next_run_at = ?, updated_at = ?, "
+                "attempt = 0, last_error = NULL, last_result = NULL, finished_at = NULL, "
+                "cancel_requested = 0, pause_requested = 0, resume_count = resume_count + 1 "
+                "WHERE id = ?",
+                (iso_utc(current), iso_utc(current), task_id),
+            )
+            self._record_event(conn, task_id, "failed", "pending", "retry requested")
+        self._notify_task_change()
+        return True
 
     def approve_task(self, task_id: str, *, now: datetime | None = None) -> bool:
         current = now or datetime.now(UTC)

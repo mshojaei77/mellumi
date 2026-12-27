@@ -550,6 +550,11 @@ class Backend:
     async def task_get(self, task_id: str) -> dict[str, Any] | None:
         return self.tasks.get_task(task_id)
 
+    async def task_history(self, task_id: str, *, limit: int) -> list[dict[str, Any]] | None:
+        if self.tasks.get_task(task_id) is None:
+            return None
+        return self.tasks.list_task_events(task_id, limit=limit)
+
     async def task_create(
         self,
         prompt: str,
@@ -579,6 +584,29 @@ class Backend:
 
     async def task_reject(self, task_id: str) -> bool:
         return self.tasks.reject_task(task_id, "rejected from desktop")
+
+    async def task_pause(self, task_id: str) -> bool:
+        task = self.tasks.get_task(task_id)
+        if task is None:
+            return False
+        if task["state"] == "running" and task["schedule"].get("kind") == "once":
+            return False
+        paused = self.tasks.pause_task(task_id, "paused from desktop")
+        if paused:
+            self._task_engine.wake()
+        return paused
+
+    async def task_resume(self, task_id: str, *, allow_side_effects: bool) -> bool:
+        resumed = self.tasks.resume_task(task_id, allow_side_effects=allow_side_effects)
+        if resumed:
+            self._task_engine.wake()
+        return resumed
+
+    async def task_retry(self, task_id: str, *, allow_side_effects: bool) -> bool:
+        retried = self.tasks.retry_task(task_id, allow_side_effects=allow_side_effects)
+        if retried:
+            self._task_engine.wake()
+        return retried
 
     async def task_cancel(self, task_id: str) -> bool:
         cancelled = self.tasks.cancel_task(task_id, "cancelled from desktop")

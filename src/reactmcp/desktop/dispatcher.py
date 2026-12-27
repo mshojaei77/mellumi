@@ -64,6 +64,10 @@ class Dispatcher:
         self.register("task.create", self._task_create)
         self.register("task.approve", self._task_approve)
         self.register("task.reject", self._task_reject)
+        self.register("task.pause", self._task_pause)
+        self.register("task.resume", self._task_resume)
+        self.register("task.retry", self._task_retry)
+        self.register("task.history", self._task_history)
         self.register("task.cancel", self._task_cancel)
         self.register("approval.respond", self._approval_respond)
         self.register("integrations.catalog", self._integrations_catalog)
@@ -359,6 +363,47 @@ class Dispatcher:
         if not rejected:
             raise InvalidParams("task is not waiting for approval")
         return {"task_id": task_id, "rejected": True}
+
+    async def _task_pause(self, params: dict[str, Any]) -> dict[str, Any]:
+        task_id = self._require_str(params, "task_id")
+        paused = await self._backend.task_pause(task_id)
+        if not paused:
+            raise InvalidParams("task is not pending or running")
+        return {"task_id": task_id, "paused": True}
+
+    async def _task_resume(self, params: dict[str, Any]) -> dict[str, Any]:
+        task_id = self._require_str(params, "task_id")
+        allow_side_effects = params.get("allow_side_effects", False)
+        if not isinstance(allow_side_effects, bool):
+            raise InvalidParams("allow_side_effects must be a boolean")
+        resumed = await self._backend.task_resume(
+            task_id,
+            allow_side_effects=allow_side_effects,
+        )
+        if not resumed:
+            raise InvalidParams("task is not paused or interrupted")
+        return {"task_id": task_id, "resumed": True}
+
+    async def _task_retry(self, params: dict[str, Any]) -> dict[str, Any]:
+        task_id = self._require_str(params, "task_id")
+        allow_side_effects = params.get("allow_side_effects", False)
+        if not isinstance(allow_side_effects, bool):
+            raise InvalidParams("allow_side_effects must be a boolean")
+        retried = await self._backend.task_retry(
+            task_id,
+            allow_side_effects=allow_side_effects,
+        )
+        if not retried:
+            raise InvalidParams("task is not failed")
+        return {"task_id": task_id, "retried": True}
+
+    async def _task_history(self, params: dict[str, Any]) -> dict[str, Any]:
+        task_id = self._require_str(params, "task_id")
+        limit = self._optional_int(params, "limit", 50, minimum=1, maximum=100)
+        events = await self._backend.task_history(task_id, limit=limit)
+        if events is None:
+            raise InvalidParams(f"unknown task: {task_id}")
+        return {"task_id": task_id, "events": events}
 
     async def _task_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
         task_id = self._require_str(params, "task_id")

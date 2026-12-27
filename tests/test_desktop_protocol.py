@@ -615,6 +615,116 @@ async def test_approval_gated_task_waits_until_approved_or_rejected(tmp_path: Pa
         await backend.stop()
 
 
+async def test_task_pause_resume_and_history_dispatch(tmp_path: Path) -> None:
+    runner = FakeRunner(reply="resumed result")
+    backend = make_backend(tmp_path, runner=runner)
+    dispatcher = Dispatcher(backend)
+    try:
+        await backend.start()
+        created = await call(
+            dispatcher,
+            "task.create",
+            {
+                "prompt": "pause and resume safely",
+                "schedule": {
+                    "kind": "once",
+                    "at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+                },
+                "requires_approval": True,
+            },
+        )
+        task_id = created["task_id"]
+        assert (await call(dispatcher, "task.approve", {"task_id": task_id}))["approved"]
+        assert (await call(dispatcher, "task.pause", {"task_id": task_id}))["paused"]
+        assert backend.tasks.get_task(task_id)["state"] == "paused"
+
+        history = await call(dispatcher, "task.history", {"task_id": task_id, "limit": 10})
+        assert [event["to_state"] for event in history["events"]] == [
+            "waiting_approval",
+            "pending",
+            "paused",
+        ]
+        assert all("reason" in event for event in history["events"])
+
+        assert (await call(dispatcher, "task.resume", {"task_id": task_id}))["resumed"]
+        for _ in range(100):
+            task = backend.tasks.get_task(task_id)
+            if task is not None and task["state"] == "completed":
+                break
+            await asyncio.sleep(0.01)
+        assert task is not None and task["state"] == "completed"
+        assert task["last_result"] == "resumed result"
+
+        invalid_history = await call_raw(
+            dispatcher,
+            "task.history",
+            {"task_id": task_id, "limit": 0},
+        )
+        assert invalid_history.error is not None
+        assert invalid_history.error.code == "INVALID_PARAMS"
+    finally:
+        await backend.stop()
+
+
+async def test_task_retry_dispatch_requires_explicit_side_effect_consent(tmp_path: Path) -> None:
+    runner = FakeRunner(reply="retried result")
+    backend = make_backend(tmp_path, runner=runner)
+    dispatcher = Dispatcher(backend)
+    now = datetime.now(UTC)
+    task_id = backend.tasks.create_task(
+        prompt="retry after final failure",
+        schedule={"kind": "once", "at": now.isoformat()},
+        runner="agent",
+        max_attempts=1,
+        retry_on_failure=False,
+        now=now,
+    )
+    assert len(backend.tasks.claim_due(now + timedelta(seconds=1))) == 1
+    backend.tasks.fail_task(task_id, "original run failed", now=now + timedelta(seconds=1))
+    try:
+        await backend.start()
+        denied = await call_raw(dispatcher, "task.retry", {"task_id": task_id})
+        assert denied.error is not None
+        assert denied.error.code == "INVALID_PARAMS"
+        assert backend.tasks.get_task(task_id)["state"] == "failed"
+
+        retried = await call(
+            dispatcher,
+            "task.retry",
+            {"task_id": task_id, "allow_side_effects": True},
+        )
+        assert retried["retried"] is True
+        for _ in range(100):
+            task = backend.tasks.get_task(task_id)
+            if task is not None and task["state"] == "completed":
+                break
+            await asyncio.sleep(0.01)
+        assert task is not None and task["state"] == "completed"
+        assert task["last_result"] == "retried result"
+        assert runner.calls == ["retry after final failure"]
+    finally:
+        await backend.stop()
+
+
+async def test_task_pause_rejects_a_running_one_time_task(tmp_path: Path) -> None:
+    backend = make_backend(tmp_path)
+    dispatcher = Dispatcher(backend)
+    now = datetime.now(UTC)
+    task_id = backend.tasks.create_task(
+        prompt="one-time running task",
+        schedule={"kind": "once", "at": now.isoformat()},
+        runner="agent",
+        now=now,
+    )
+    assert len(backend.tasks.claim_due(now + timedelta(seconds=1))) == 1
+    try:
+        response = await call_raw(dispatcher, "task.pause", {"task_id": task_id})
+        assert response.error is not None
+        assert response.error.code == "INVALID_PARAMS"
+    finally:
+        backend.shutdown()
+
+
 async def test_task_dispatch_accepts_supported_recurrence_schedules_and_rejects_bad_fields(
     tmp_path: Path,
 ) -> None:

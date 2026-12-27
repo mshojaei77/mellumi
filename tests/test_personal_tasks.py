@@ -271,6 +271,85 @@ async def test_pause_and_cancel_pending_tasks(tmp_path: Path) -> None:
     store.close()
 
 
+def test_task_history_returns_the_latest_events_in_chronological_order(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    task_id = store.create_task(
+        prompt="review event history",
+        schedule=once_at(NOW + timedelta(hours=1)),
+        runner="echo",
+        now=NOW,
+    )
+    store.pause_task(task_id, "first pause", now=NOW + timedelta(seconds=1))
+    store.resume_task(task_id, now=NOW + timedelta(seconds=2))
+    store.pause_task(task_id, "second pause", now=NOW + timedelta(seconds=3))
+    store.resume_task(task_id, now=NOW + timedelta(seconds=4))
+
+    events = store.list_task_events(task_id, limit=2)
+
+    assert [event["to_state"] for event in events] == ["paused", "pending"]
+    store.close()
+
+
+def test_retry_of_failed_task_requires_side_effect_approval_when_not_idempotent(
+    tmp_path: Path,
+) -> None:
+    store = make_store(tmp_path)
+    task_id = store.create_task(
+        prompt="retry after failure",
+        schedule=once_at(NOW),
+        runner="echo",
+        max_attempts=1,
+        retry_on_failure=False,
+        now=NOW,
+    )
+    assert len(store.claim_due(NOW)) == 1
+    store.fail_task(task_id, "provider request failed", now=NOW, retry_delay_seconds=0)
+
+    with pytest.raises(ValueError, match="side effects"):
+        store.retry_task(task_id, now=NOW + timedelta(seconds=1))
+    assert store.get_task(task_id)["state"] == "failed"
+
+    assert (
+        store.retry_task(
+            task_id,
+            allow_side_effects=True,
+            now=NOW + timedelta(seconds=1),
+        )
+        is True
+    )
+    task = store.get_task(task_id)
+    assert task is not None
+    assert task["state"] == "pending"
+    assert task["attempt"] == 0
+    assert task["last_error"] is None
+    assert task["next_run_at"] == (NOW + timedelta(seconds=1)).isoformat()
+    store.close()
+
+
+def test_idempotent_failed_task_can_be_retried_without_side_effect_approval(
+    tmp_path: Path,
+) -> None:
+    store = make_store(tmp_path)
+    task_id = store.create_task(
+        prompt="retry idempotent work",
+        schedule=once_at(NOW),
+        runner="echo",
+        max_attempts=1,
+        retry_on_failure=False,
+        idempotent=True,
+        now=NOW,
+    )
+    assert len(store.claim_due(NOW)) == 1
+    store.fail_task(task_id, "temporary local failure", now=NOW)
+
+    assert store.retry_task(task_id, now=NOW + timedelta(seconds=1)) is True
+    task = store.get_task(task_id)
+    assert task is not None
+    assert task["state"] == "pending"
+    assert task["attempt"] == 0
+    store.close()
+
+
 async def test_claim_is_atomic_and_does_not_double_execute(tmp_path: Path) -> None:
     store = make_store(tmp_path)
     for index in range(3):
