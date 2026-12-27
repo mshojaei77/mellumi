@@ -48,9 +48,21 @@ export interface DesktopTask {
   started_at: string | null;
   finished_at: string | null;
   attempt: number;
+  idempotent: boolean;
+  pause_requested: boolean;
+  cancel_requested: boolean;
   last_error: string | null;
   last_result: string | null;
   schedule: Record<string, unknown>;
+}
+
+export interface DesktopTaskEvent {
+  id: number;
+  task_id: string;
+  from_state: string | null;
+  to_state: string;
+  reason: string;
+  created_at: string;
 }
 
 export interface IntegrationCatalogItem {
@@ -419,6 +431,40 @@ export async function getTask(taskId: string): Promise<DesktopTask> {
   return parseTask(result.task);
 }
 
+export async function getTaskHistory(taskId: string): Promise<DesktopTaskEvent[]> {
+  const result = record(
+    await rpc<unknown>("task.history", { task_id: taskId, limit: 50 }),
+    "task history",
+  );
+  if (!Array.isArray(result.events)) {
+    throw new Error("The backend returned an invalid task history.");
+  }
+  return result.events.map((item) => {
+    const event = record(item, "task history entry");
+    const fromState = event.from_state;
+    if (
+      typeof event.id !== "number" ||
+      !Number.isInteger(event.id) ||
+      event.id < 1 ||
+      event.task_id !== taskId ||
+      (fromState !== null && typeof fromState !== "string") ||
+      typeof event.to_state !== "string" ||
+      typeof event.reason !== "string" ||
+      typeof event.created_at !== "string"
+    ) {
+      throw new Error("The backend returned an invalid task history entry.");
+    }
+    return {
+      id: event.id,
+      task_id: taskId,
+      from_state: fromState,
+      to_state: event.to_state,
+      reason: event.reason,
+      created_at: event.created_at,
+    };
+  });
+}
+
 function parseTask(item: unknown): DesktopTask {
   const value = record(item, "task");
   const nullableString = (field: string): string | null => {
@@ -427,6 +473,13 @@ function parseTask(item: unknown): DesktopTask {
       throw new Error("The backend returned an invalid task.");
     }
     return fieldValue as string | null;
+  };
+  const booleanValue = (field: string): boolean => {
+    const fieldValue = value[field];
+    if (typeof fieldValue !== "boolean") {
+      throw new Error("The backend returned an invalid task.");
+    }
+    return fieldValue;
   };
   if (
     typeof value.id !== "string" ||
@@ -451,10 +504,58 @@ function parseTask(item: unknown): DesktopTask {
     started_at: nullableString("started_at"),
     finished_at: nullableString("finished_at"),
     attempt: value.attempt,
+    idempotent: booleanValue("idempotent"),
+    pause_requested: booleanValue("pause_requested"),
+    cancel_requested: booleanValue("cancel_requested"),
     last_error: nullableString("last_error"),
     last_result: nullableString("last_result"),
     schedule: value.schedule,
   };
+}
+
+export async function pauseTask(taskId: string): Promise<boolean> {
+  const result = record(
+    await rpc<unknown>("task.pause", { task_id: taskId }),
+    "task pause",
+  );
+  if (typeof result.paused !== "boolean") {
+    throw new Error("The backend returned an invalid task pause response.");
+  }
+  return result.paused;
+}
+
+export async function resumeTask(
+  taskId: string,
+  allowSideEffects: boolean,
+): Promise<boolean> {
+  const result = record(
+    await rpc<unknown>("task.resume", {
+      task_id: taskId,
+      allow_side_effects: allowSideEffects,
+    }),
+    "task resume",
+  );
+  if (typeof result.resumed !== "boolean") {
+    throw new Error("The backend returned an invalid task resume response.");
+  }
+  return result.resumed;
+}
+
+export async function retryTask(
+  taskId: string,
+  allowSideEffects: boolean,
+): Promise<boolean> {
+  const result = record(
+    await rpc<unknown>("task.retry", {
+      task_id: taskId,
+      allow_side_effects: allowSideEffects,
+    }),
+    "task retry",
+  );
+  if (typeof result.retried !== "boolean") {
+    throw new Error("The backend returned an invalid task retry response.");
+  }
+  return result.retried;
 }
 
 export async function approveTask(taskId: string): Promise<boolean> {

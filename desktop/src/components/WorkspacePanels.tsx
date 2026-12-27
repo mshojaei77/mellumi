@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, Show } from "solid-js";
 import type {
   DesktopSettings,
   DesktopTask,
+  DesktopTaskEvent,
   IntegrationCatalogItem,
   IntegrationConnection,
 } from "../desktopApi";
@@ -27,6 +28,9 @@ interface TaskWorkspaceProps {
   cancellingId?: string;
   actingId?: string;
   creating: boolean;
+  historyTaskId?: string;
+  historyEvents: DesktopTaskEvent[];
+  historyLoadingId?: string;
   onRefresh: () => void;
   onCreate: (
     prompt: string,
@@ -35,6 +39,10 @@ interface TaskWorkspaceProps {
   ) => Promise<boolean>;
   onApprove: (taskId: string) => void;
   onReject: (taskId: string) => void;
+  onPause: (taskId: string) => void;
+  onResume: (task: DesktopTask) => void;
+  onRetry: (task: DesktopTask) => void;
+  onHistory: (taskId: string) => void;
   onCancel: (taskId: string) => void;
 }
 
@@ -49,7 +57,16 @@ function localTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
-function TaskCreateForm(props: Pick<TaskWorkspaceProps, "creating" | "onCreate"> & { disabled: boolean }) {
+function taskEventLabel(event: DesktopTaskEvent): string {
+  const to = event.to_state.replace(/_/g, " ");
+  if (!event.from_state) return `Created · ${to}`;
+  const from = event.from_state.replace(/_/g, " ");
+  return from === to ? `${to} update` : `${from} → ${to}`;
+}
+
+function TaskCreateForm(
+  props: Pick<TaskWorkspaceProps, "creating" | "onCreate"> & { disabled: boolean },
+) {
   const [prompt, setPrompt] = createSignal("");
   const [kind, setKind] = createSignal<ScheduleKind>("once");
   const [runAt, setRunAt] = createSignal(defaultScheduleTime());
@@ -282,6 +299,10 @@ export function TaskWorkspace(props: TaskWorkspaceProps) {
                 task.state === "waiting_approval" ||
                 task.state === "paused" ||
                 task.state === "running";
+              const canPause =
+                task.state === "pending" ||
+                (task.state === "running" && task.schedule.kind !== "once");
+              const canResume = task.state === "paused" || task.state === "interrupted";
               return (
                 <li class="task-card">
                   <div class="task-card-heading">
@@ -337,17 +358,102 @@ export function TaskWorkspace(props: TaskWorkspaceProps) {
                       </button>
                     </div>
                   </Show>
-                  <Show when={canCancel}>
+                  <div class="task-actions">
+                    <Show when={canPause}>
+                      <button
+                        class="quiet-action"
+                        type="button"
+                        disabled={Boolean(props.actingId) || task.pause_requested}
+                        onClick={() => props.onPause(task.id)}
+                      >
+                        {task.pause_requested
+                          ? "Pausing after run…"
+                          : task.state === "running"
+                            ? "Pause after run"
+                            : "Pause"}
+                      </button>
+                    </Show>
+                    <Show when={canResume}>
+                      <button
+                        class="quiet-action"
+                        type="button"
+                        disabled={Boolean(props.actingId)}
+                        onClick={() => props.onResume(task)}
+                      >
+                        {props.actingId === task.id
+                          ? "Updating…"
+                          : task.state === "interrupted" && !task.idempotent
+                            ? "Review and resume"
+                            : "Resume"}
+                      </button>
+                    </Show>
+                    <Show when={task.state === "failed"}>
+                      <button
+                        class="quiet-action"
+                        type="button"
+                        disabled={Boolean(props.actingId)}
+                        onClick={() => props.onRetry(task)}
+                      >
+                        {props.actingId === task.id ? "Updating…" : "Retry"}
+                      </button>
+                    </Show>
+                    <Show when={canCancel}>
+                      <button
+                        class="quiet-action"
+                        type="button"
+                        disabled={Boolean(props.actingId) || task.cancel_requested}
+                        onClick={() => props.onCancel(task.id)}
+                      >
+                        {task.cancel_requested
+                          ? "Cancellation requested"
+                          : props.cancellingId === task.id || props.actingId === task.id
+                            ? "Updating…"
+                            : "Cancel task"}
+                      </button>
+                    </Show>
                     <button
                       class="quiet-action"
                       type="button"
-                      disabled={Boolean(props.actingId)}
-                      onClick={() => props.onCancel(task.id)}
+                      disabled={Boolean(props.historyLoadingId)}
+                      aria-expanded={props.historyTaskId === task.id}
+                      onClick={() => props.onHistory(task.id)}
                     >
-                      {props.cancellingId === task.id || props.actingId === task.id
-                        ? "Updating…"
-                        : "Cancel task"}
+                      {props.historyLoadingId === task.id
+                        ? "Loading history…"
+                        : props.historyTaskId === task.id
+                          ? "Hide history"
+                          : "View history"}
                     </button>
+                  </div>
+                  <Show when={props.historyTaskId === task.id}>
+                    <Show
+                      when={props.historyLoadingId === task.id}
+                      fallback={
+                        <Show
+                          when={props.historyEvents.length > 0}
+                          fallback={
+                            <p class="task-history-empty">No recorded task events.</p>
+                          }
+                        >
+                          <ol class="task-history" aria-label="Task history">
+                            <For each={props.historyEvents}>
+                              {(event) => (
+                                <li>
+                                  <span>{taskEventLabel(event)}</span>
+                                  <time datetime={event.created_at}>
+                                    {new Date(event.created_at).toLocaleString()}
+                                  </time>
+                                </li>
+                              )}
+                            </For>
+                          </ol>
+                        </Show>
+                      }
+                    >
+                      <p class="task-history-empty" role="status">
+                        Loading task history…
+                      </p>
+                    </Show>
                   </Show>
                 </li>
               );

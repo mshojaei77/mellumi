@@ -10,13 +10,17 @@ import {
   deleteConversation,
   getProviderStatus,
   getSettings,
+  getTaskHistory,
   listConversations,
   listTasks,
   loadIntegrationCatalog,
   loadIntegrationConnections,
   loadMessages,
+  pauseTask,
   renameConversation,
   rejectTask,
+  resumeTask,
+  retryTask,
   saveProviderCredential,
   sendChat,
   subscribeToDesktopEvents,
@@ -25,6 +29,7 @@ import {
   type Conversation,
   type DesktopSettings,
   type DesktopTask,
+  type DesktopTaskEvent,
   type IntegrationCatalogItem,
   type IntegrationConnection,
 } from "./desktopApi";
@@ -89,6 +94,9 @@ function App() {
   const [cancellingTaskId, setCancellingTaskId] = createSignal<string>();
   const [taskActionId, setTaskActionId] = createSignal<string>();
   const [creatingTask, setCreatingTask] = createSignal(false);
+  const [taskHistoryTaskId, setTaskHistoryTaskId] = createSignal<string>();
+  const [taskHistoryEvents, setTaskHistoryEvents] = createSignal<DesktopTaskEvent[]>([]);
+  const [taskHistoryLoadingId, setTaskHistoryLoadingId] = createSignal<string>();
   const [integrationCatalog, setIntegrationCatalog] = createSignal<IntegrationCatalogItem[]>([]);
   const [integrationConnections, setIntegrationConnections] =
     createSignal<IntegrationConnection[]>([]);
@@ -617,6 +625,91 @@ function App() {
     }
   }
 
+  async function pauseSavedTask(taskId: string): Promise<void> {
+    if (taskActionId()) return;
+    setTaskActionId(taskId);
+    setTasksError("");
+    try {
+      if (!(await pauseTask(taskId))) throw new Error("The task is no longer pausable.");
+      if (!disposed) recordActivity("Scheduled task paused");
+      await refreshTasks();
+    } catch (failure) {
+      if (!disposed) setTasksError(`Could not pause this task: ${errorText(failure)}`);
+    } finally {
+      if (!disposed) setTaskActionId(undefined);
+    }
+  }
+
+  async function resumeSavedTask(task: DesktopTask): Promise<void> {
+    if (taskActionId()) return;
+    const allowSideEffects =
+      task.state === "interrupted" && !task.idempotent
+        ? window.confirm(
+            "The interrupted run may already have changed something. Resuming could repeat those changes. Continue?",
+          )
+        : false;
+    if (task.state === "interrupted" && !task.idempotent && !allowSideEffects) return;
+    setTaskActionId(task.id);
+    setTasksError("");
+    try {
+      if (!(await resumeTask(task.id, allowSideEffects))) {
+        throw new Error("The task is no longer resumable.");
+      }
+      if (!disposed) recordActivity("Scheduled task resumed");
+      await refreshTasks();
+    } catch (failure) {
+      if (!disposed) setTasksError(`Could not resume this task: ${errorText(failure)}`);
+    } finally {
+      if (!disposed) setTaskActionId(undefined);
+    }
+  }
+
+  async function retrySavedTask(task: DesktopTask): Promise<void> {
+    if (taskActionId()) return;
+    const allowSideEffects = !task.idempotent
+      ? window.confirm(
+          "The failed run may already have changed something. Retrying could repeat those changes. Continue?",
+        )
+      : false;
+    if (!task.idempotent && !allowSideEffects) return;
+    setTaskActionId(task.id);
+    setTasksError("");
+    try {
+      if (!(await retryTask(task.id, allowSideEffects))) {
+        throw new Error("The task is no longer retryable.");
+      }
+      if (!disposed) recordActivity("Scheduled task retry started");
+      await refreshTasks();
+    } catch (failure) {
+      if (!disposed) setTasksError(`Could not retry this task: ${errorText(failure)}`);
+    } finally {
+      if (!disposed) setTaskActionId(undefined);
+    }
+  }
+
+  async function toggleTaskHistory(taskId: string): Promise<void> {
+    if (taskHistoryTaskId() === taskId) {
+      setTaskHistoryTaskId(undefined);
+      setTaskHistoryEvents([]);
+      return;
+    }
+    setTaskHistoryTaskId(taskId);
+    setTaskHistoryEvents([]);
+    setTaskHistoryLoadingId(taskId);
+    setTasksError("");
+    try {
+      const events = await getTaskHistory(taskId);
+      if (!disposed && taskHistoryTaskId() === taskId) setTaskHistoryEvents(events);
+    } catch (failure) {
+      if (!disposed && taskHistoryTaskId() === taskId) {
+        setTaskHistoryTaskId(undefined);
+        setTasksError(`Could not load task history: ${errorText(failure)}`);
+      }
+    } finally {
+      if (!disposed && taskHistoryLoadingId() === taskId) setTaskHistoryLoadingId(undefined);
+    }
+  }
+
   async function cancelSavedTask(taskId: string): Promise<void> {
     if (taskActionId()) return;
     setTaskActionId(taskId);
@@ -1086,10 +1179,17 @@ function App() {
             cancellingId={cancellingTaskId()}
             actingId={taskActionId()}
             creating={creatingTask()}
+            historyTaskId={taskHistoryTaskId()}
+            historyEvents={taskHistoryEvents()}
+            historyLoadingId={taskHistoryLoadingId()}
             onRefresh={() => void refreshTasks()}
             onCreate={createSavedTask}
             onApprove={(taskId) => void reviewSavedTask(taskId, "approve")}
             onReject={(taskId) => void reviewSavedTask(taskId, "reject")}
+            onPause={(taskId) => void pauseSavedTask(taskId)}
+            onResume={(task) => void resumeSavedTask(task)}
+            onRetry={(task) => void retrySavedTask(task)}
+            onHistory={(taskId) => void toggleTaskHistory(taskId)}
             onCancel={(taskId) => void cancelSavedTask(taskId)}
           />
         </Show>
