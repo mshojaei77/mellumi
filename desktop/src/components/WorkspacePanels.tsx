@@ -1,0 +1,453 @@
+import { createEffect, createSignal, For, Show } from "solid-js";
+import type {
+  DesktopSettings,
+  DesktopTask,
+  IntegrationCatalogItem,
+  IntegrationConnection,
+} from "../desktopApi";
+import type { ProviderStatus } from "../desktopProtocol";
+
+export interface ActivityEntry {
+  id: number;
+  timestamp: string;
+  label: string;
+}
+
+interface TaskWorkspaceProps {
+  tasks: DesktopTask[];
+  taskEngineActive: boolean;
+  loading: boolean;
+  error: string;
+  cancellingId?: string;
+  onRefresh: () => void;
+  onCancel: (taskId: string) => void;
+}
+
+export function TaskWorkspace(props: TaskWorkspaceProps) {
+  return (
+    <section class="panel-workspace" aria-labelledby="tasks-title">
+      <header class="panel-heading">
+        <div>
+          <p class="eyebrow">Background work</p>
+          <h2 id="tasks-title">Tasks</h2>
+        </div>
+        <button type="button" onClick={props.onRefresh} disabled={props.loading}>
+          {props.loading ? "Refreshing…" : "Refresh"}
+        </button>
+      </header>
+
+      <Show when={!props.taskEngineActive}>
+        <p class="panel-notice" role="status">
+          Task records are saved locally, but the desktop task worker is not running. Scheduled
+          tasks will not execute in this build.
+        </p>
+      </Show>
+      <Show when={props.error}>
+        <p class="panel-error" role="alert">
+          {props.error}
+        </p>
+      </Show>
+      <Show
+        when={!props.loading && props.tasks.length > 0}
+        fallback={
+          <Show when={!props.loading && !props.error}>
+            <p class="panel-empty">No saved tasks.</p>
+          </Show>
+        }
+      >
+        <ul class="task-list">
+          <For each={props.tasks}>
+            {(task) => {
+              const canCancel =
+                task.state === "pending" ||
+                task.state === "waiting_approval" ||
+                task.state === "paused";
+              return (
+                <li class="task-card">
+                  <div class="task-card-heading">
+                    <span class="task-state">{task.state.replace(/_/g, " ")}</span>
+                    <time datetime={task.updated_at}>
+                      Updated {new Date(task.updated_at).toLocaleString()}
+                    </time>
+                  </div>
+                  <p class="task-prompt">{task.prompt}</p>
+                  <dl class="task-metadata">
+                    <div>
+                      <dt>Runner</dt>
+                      <dd>{task.runner}</dd>
+                    </div>
+                    <div>
+                      <dt>Next run</dt>
+                      <dd>
+                        {task.next_run_at
+                          ? new Date(task.next_run_at).toLocaleString()
+                          : "Not scheduled"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Attempts</dt>
+                      <dd>{task.attempt}</dd>
+                    </div>
+                  </dl>
+                  <Show when={task.last_error}>
+                    <p class="task-error">{task.last_error}</p>
+                  </Show>
+                  <Show when={canCancel}>
+                    <button
+                      class="quiet-action"
+                      type="button"
+                      disabled={Boolean(props.cancellingId)}
+                      onClick={() => props.onCancel(task.id)}
+                    >
+                      {props.cancellingId === task.id ? "Cancelling…" : "Cancel task"}
+                    </button>
+                  </Show>
+                </li>
+              );
+            }}
+          </For>
+        </ul>
+      </Show>
+    </section>
+  );
+}
+
+interface IntegrationsWorkspaceProps {
+  catalog: IntegrationCatalogItem[];
+  connections: IntegrationConnection[];
+  loading: boolean;
+  error: string;
+  onRefresh: () => void;
+}
+
+export function IntegrationsWorkspace(props: IntegrationsWorkspaceProps) {
+  return (
+    <section class="panel-workspace" aria-labelledby="integrations-title">
+      <header class="panel-heading">
+        <div>
+          <p class="eyebrow">Tools and services</p>
+          <h2 id="integrations-title">Integrations</h2>
+        </div>
+        <button type="button" onClick={props.onRefresh} disabled={props.loading}>
+          {props.loading ? "Refreshing…" : "Refresh"}
+        </button>
+      </header>
+      <p class="panel-notice">
+        This build can show the integration catalog and saved connection records. It cannot create,
+        test, or attach connections to the agent runtime yet.
+      </p>
+      <Show when={props.error}>
+        <p class="panel-error" role="alert">
+          {props.error}
+        </p>
+      </Show>
+      <Show when={props.connections.length > 0}>
+        <section class="saved-connections" aria-labelledby="saved-connections-title">
+          <h3 id="saved-connections-title">Saved connection records</h3>
+          <ul>
+            <For each={props.connections}>
+              {(connection) => (
+                <li>
+                  <strong>{connection.display_name}</strong>
+                  <span>{connection.enabled ? "Enabled in saved settings" : "Disabled in saved settings"}</span>
+                  <span>Runtime connection not verified</span>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+      </Show>
+      <Show when={!props.loading && props.catalog.length > 0}>
+        <ul class="integration-list">
+          <For each={props.catalog}>
+            {(integration) => {
+              const connection = () =>
+                props.connections.find((item) => item.integration_id === integration.id);
+              return (
+                <li class="integration-card">
+                  <div class="integration-card-heading">
+                    <div>
+                      <h3>{integration.name}</h3>
+                      <p>{integration.description}</p>
+                    </div>
+                    <span class="integration-status">{integration.status.replace(/_/g, " ")}</span>
+                  </div>
+                  <dl class="integration-metadata">
+                    <div>
+                      <dt>Authentication</dt>
+                      <dd>{integration.auth.replace(/_/g, " ")}</dd>
+                    </div>
+                    <div>
+                      <dt>Connection record</dt>
+                      <dd>{connection() ? "Saved" : "None"}</dd>
+                    </div>
+                  </dl>
+                  <p class="integration-setup">{integration.setup}</p>
+                  <Show when={integration.required_permissions.length > 0}>
+                    <p class="integration-permissions">
+                      Permissions: {integration.required_permissions.join(", ")}
+                    </p>
+                  </Show>
+                </li>
+              );
+            }}
+          </For>
+        </ul>
+      </Show>
+      <Show when={!props.loading && props.catalog.length === 0 && !props.error}>
+        <p class="panel-empty">No integrations are listed by this backend.</p>
+      </Show>
+    </section>
+  );
+}
+
+interface ActivityWorkspaceProps {
+  entries: ActivityEntry[];
+}
+
+export function ActivityWorkspace(props: ActivityWorkspaceProps) {
+  return (
+    <section class="panel-workspace" aria-labelledby="activity-title">
+      <header class="panel-heading">
+        <div>
+          <p class="eyebrow">This app session</p>
+          <h2 id="activity-title">Activity</h2>
+        </div>
+      </header>
+      <p class="panel-notice">
+        Recent lifecycle events from this session only. Message text, model reasoning, and tool
+        payloads are not included.
+      </p>
+      <Show
+        when={props.entries.length > 0}
+        fallback={<p class="panel-empty">No activity events have been received in this session.</p>}
+      >
+        <ol class="activity-list">
+          <For each={props.entries}>
+            {(entry) => (
+              <li>
+                <time datetime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString()}</time>
+                <span>{entry.label}</span>
+              </li>
+            )}
+          </For>
+        </ol>
+      </Show>
+    </section>
+  );
+}
+
+interface SettingsWorkspaceProps {
+  settings?: DesktopSettings;
+  provider?: ProviderStatus;
+  saving: boolean;
+  credentialSaving: boolean;
+  onSave: (historyLimit: number, memoryLimit: number) => void;
+  onSaveCredential: (secret: string) => Promise<boolean>;
+  onDeleteCredential: () => Promise<boolean>;
+  onRefreshProvider: () => void;
+}
+
+export function SettingsWorkspace(props: SettingsWorkspaceProps) {
+  const [historyLimit, setHistoryLimit] = createSignal("8");
+  const [memoryLimit, setMemoryLimit] = createSignal("5");
+  const [credentialDraft, setCredentialDraft] = createSignal("");
+  const [credentialFeedback, setCredentialFeedback] = createSignal("");
+
+  createEffect(() => {
+    const settings = props.settings;
+    if (!settings) return;
+    setHistoryLimit(String(settings.history_limit));
+    setMemoryLimit(String(settings.memory_limit));
+  });
+
+  function submit(event: SubmitEvent): void {
+    event.preventDefault();
+    const history = Number(historyLimit());
+    const memory = Number(memoryLimit());
+    if (
+      Number.isInteger(history) &&
+      history >= 1 &&
+      history <= 100 &&
+      Number.isInteger(memory) &&
+      memory >= 0 &&
+      memory <= 50
+    ) {
+      props.onSave(history, memory);
+    }
+  }
+
+  async function submitCredential(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    const secret = credentialDraft();
+    if (!secret.trim() || props.credentialSaving) return;
+    setCredentialDraft("");
+    setCredentialFeedback("");
+    const saved = await props.onSaveCredential(secret);
+    setCredentialFeedback(saved ? "Credential stored in the operating-system vault." : "");
+  }
+
+  async function removeCredential(): Promise<void> {
+    setCredentialFeedback("");
+    const removed = await props.onDeleteCredential();
+    setCredentialFeedback(
+      removed
+        ? "Credential removed from the operating-system vault."
+        : "No credential was removed. It may be supplied by the process environment.",
+    );
+  }
+
+  const providerSummary = () => {
+    const status = props.provider;
+    if (!status) return "Provider status has not been loaded.";
+    if (!status.configured) return "No provider configuration was found.";
+    if (status.agent_runtime_available === false) return "The agent runtime is unavailable.";
+    if (status.api_key_env && !status.has_api_key) {
+      return status.credential_store_available
+        ? `Credential missing (${status.api_key_env}).`
+        : `Credential missing (${status.api_key_env}); OS credential store unavailable.`;
+    }
+    return `Ready · ${status.provider ?? "provider"} · ${status.model ?? status.default_model ?? "configured model"}`;
+  };
+
+  return (
+    <section class="panel-workspace" aria-labelledby="settings-title">
+      <header class="panel-heading">
+        <div>
+          <p class="eyebrow">Local preferences</p>
+          <h2 id="settings-title">Settings</h2>
+        </div>
+      </header>
+
+      <section class="settings-card" aria-labelledby="provider-settings-title">
+        <div class="settings-card-heading">
+          <div>
+            <h3 id="provider-settings-title">Model provider</h3>
+            <p>{providerSummary()}</p>
+          </div>
+          <button type="button" onClick={props.onRefreshProvider}>
+            Check status
+          </button>
+        </div>
+        <Show when={props.settings?.config_path}>
+          <p class="settings-path">
+            Configuration file <code dir="ltr">{props.settings?.config_path}</code>
+          </p>
+        </Show>
+        <Show
+          when={
+            props.provider?.configured &&
+            props.provider.api_key_env &&
+            props.provider.credential_store_available
+          }
+          fallback={
+            <p class="settings-hint">
+              {props.provider?.configured && !props.provider.api_key_env
+                ? "This model does not require an API credential."
+                : props.provider?.configured
+                  ? "Secure credential storage is unavailable. ReActor will not fall back to a plain-text settings file."
+                  : "Configure a default model profile first. ReActor will not save credentials without a configured provider reference."}
+            </p>
+          }
+        >
+          <form class="credential-form" onSubmit={(event) => void submitCredential(event)}>
+            <label for="provider-credential">
+              Provider credential <span>({props.provider?.api_key_env})</span>
+            </label>
+            <div class="credential-controls">
+              <input
+                id="provider-credential"
+                type="password"
+                autocomplete="new-password"
+                maxlength="16384"
+                value={credentialDraft()}
+                onInput={(event) => setCredentialDraft(event.currentTarget.value)}
+                disabled={props.credentialSaving}
+                aria-describedby="credential-storage-note"
+              />
+              <button
+                class="conversation-action-primary"
+                type="submit"
+                disabled={!credentialDraft().trim() || props.credentialSaving}
+              >
+                {props.credentialSaving ? "Saving…" : "Store credential"}
+              </button>
+            </div>
+            <p id="credential-storage-note" class="settings-hint">
+              Stored in the operating-system credential vault. The value is not returned to the
+              UI or written to ReActor’s config or database.
+            </p>
+          </form>
+          <Show when={props.provider?.credential_in_vault}>
+            <button
+              class="credential-remove"
+              type="button"
+              onClick={() => void removeCredential()}
+              disabled={props.credentialSaving}
+            >
+              Remove stored credential
+            </button>
+          </Show>
+          <Show when={credentialFeedback()}>
+            <p class="credential-feedback" role="status">
+              {credentialFeedback()}
+            </p>
+          </Show>
+        </Show>
+      </section>
+
+      <section class="settings-card" aria-labelledby="conversation-settings-title">
+        <div class="settings-card-heading">
+          <div>
+            <h3 id="conversation-settings-title">Conversation context</h3>
+            <p>These preferences are saved in ReActor’s local database.</p>
+          </div>
+        </div>
+        <form class="settings-form" onSubmit={submit}>
+          <label>
+            <span>History turns</span>
+            <input
+              type="number"
+              min="1"
+              max="100"
+              step="1"
+              required
+              value={historyLimit()}
+              onInput={(event) => setHistoryLimit(event.currentTarget.value)}
+              disabled={!props.settings || props.saving}
+            />
+          </label>
+          <label>
+            <span>Relevant memories</span>
+            <input
+              type="number"
+              min="0"
+              max="50"
+              step="1"
+              required
+              value={memoryLimit()}
+              onInput={(event) => setMemoryLimit(event.currentTarget.value)}
+              disabled={!props.settings || props.saving}
+            />
+          </label>
+          <button
+            class="conversation-action-primary"
+            type="submit"
+            disabled={!props.settings || props.saving}
+          >
+            {props.saving ? "Saving…" : "Save preferences"}
+          </button>
+        </form>
+      </section>
+
+      <Show when={props.settings}>
+        <section class="settings-card" aria-labelledby="storage-settings-title">
+          <h3 id="storage-settings-title">Local data</h3>
+          <p class="settings-path">
+            Data folder <code dir="ltr">{props.settings?.data_dir}</code>
+          </p>
+        </section>
+      </Show>
+    </section>
+  );
+}

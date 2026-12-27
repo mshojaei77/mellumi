@@ -23,6 +23,8 @@ export interface ProviderStatus {
   has_api_key?: boolean;
   agent_runtime_available?: boolean;
   streaming?: boolean;
+  credential_store_available?: boolean;
+  credential_in_vault?: boolean;
 }
 
 export interface ChatDelta {

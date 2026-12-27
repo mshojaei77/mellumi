@@ -8,12 +8,13 @@ import os
 import platform
 import sys
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, MutableMapping
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 from reactmcp.core.config import load_config
+from reactmcp.desktop.credentials import CredentialStoreUnavailable, CredentialVault
 from reactmcp.desktop.protocol import BACKEND_VERSION, event
 from reactmcp.personal import (
     AgentTurnRunner,
@@ -54,8 +55,11 @@ class Backend:
         self._emit = emit
         self._env = env
         self._load_env_file = load_env_file
-        self._history_limit = 8
-        self._memory_limit = 5
+        self._credential_vault = CredentialVault()
+        self._credential_store_available = False
+        self._vault_env_names: set[str] = set()
+        self._credential_original_env: dict[str, str | None] = {}
+        self._load_os_credentials()
         self._executions: dict[str, asyncio.Task[Any]] = {}
         self._shutting_down = False
         self._stores_closed = False
@@ -63,6 +67,13 @@ class Backend:
 
         self.store = PersonalStore(self.db_path)
         self.store.interrupt_in_progress_turns()
+        preferences = self.store.get_app_settings()
+        self._history_limit = self._bounded_setting(
+            preferences.get("history_limit"), default=8, minimum=1, maximum=100
+        )
+        self._memory_limit = self._bounded_setting(
+            preferences.get("memory_limit"), default=5, minimum=0, maximum=50
+        )
         self.tasks = TaskStore(self.db_path)
         self.integrations = IntegrationStore(self.db_path)
         self.chat = ChatService(
@@ -76,6 +87,41 @@ class Backend:
             history_limit=self._history_limit,
             memory_limit=self._memory_limit,
         )
+
+    @staticmethod
+    def _bounded_setting(value: Any, *, default: int, minimum: int, maximum: int) -> int:
+        if not isinstance(value, int) or isinstance(value, bool) or not minimum <= value <= maximum:
+            return default
+        return value
+
+    def _load_os_credentials(self) -> None:
+        self._credential_store_available = self._credential_vault.is_available()
+        if not self._credential_store_available:
+            return
+        try:
+            config = self._load_config()
+        except Exception:
+            return
+        if config is None:
+            return
+        environment = self._credential_environment()
+        for model in config.models.values():
+            env_name = model.resolved_api_key_env
+            if not env_name:
+                continue
+            try:
+                secret = self._credential_vault.get(env_name)
+            except CredentialStoreUnavailable:
+                self._credential_store_available = False
+                return
+            if secret:
+                self._vault_env_names.add(env_name)
+                if not environment.get(env_name):
+                    self._credential_original_env.setdefault(env_name, None)
+                    environment[env_name] = secret
+
+    def _credential_environment(self) -> MutableMapping[str, str]:
+        return self._env if self._env is not None else os.environ
 
     @property
     def streaming(self) -> bool:
@@ -101,6 +147,16 @@ class Backend:
 
     def public_error(self, method: str, exc: BaseException) -> tuple[str, str]:
         if method != "chat.send":
+            if method in {"provider.credential.set", "provider.credential.delete"}:
+                if isinstance(exc, CredentialStoreUnavailable):
+                    return (
+                        "CREDENTIAL_STORE_UNAVAILABLE",
+                        "ReActor could not access a recommended operating-system credential store.",
+                    )
+                return (
+                    "CREDENTIAL_STORE_ERROR",
+                    "The provider credential could not be updated in the operating-system store.",
+                )
             return "INTERNAL_ERROR", "The request could not be completed."
         if isinstance(exc, AgentTurnError):
             return "PROVIDER_ERROR", exc.public_message
@@ -281,6 +337,16 @@ class Backend:
     async def conversations(self, *, limit: int) -> list[dict[str, Any]]:
         return self.store.list_conversations(limit)
 
+    async def create_conversation(self, title: str) -> dict[str, Any]:
+        conversation_id = self.chat.new_conversation(title)
+        conversation = self.store.get_conversation(conversation_id)
+        if conversation is None:
+            raise RuntimeError("created conversation could not be loaded")
+        return conversation
+
+    async def rename_conversation(self, conversation_id: str, title: str) -> bool:
+        return self.store.rename_conversation(conversation_id, title)
+
     async def delete_conversation(self, conversation_id: str) -> bool:
         return self.store.delete_conversation(conversation_id)
 
@@ -306,13 +372,21 @@ class Backend:
                 raise ValueError("history_limit must be an integer")
             if not 1 <= history_limit <= 100:
                 raise ValueError("history_limit must be between 1 and 100")
-            self._history_limit = history_limit
-            self.chat._history_limit = history_limit
         if memory_limit is not None:
             if not isinstance(memory_limit, int) or isinstance(memory_limit, bool):
                 raise ValueError("memory_limit must be an integer")
             if not 0 <= memory_limit <= 50:
                 raise ValueError("memory_limit must be between 0 and 50")
+        updates: dict[str, int] = {}
+        if history_limit is not None:
+            updates["history_limit"] = history_limit
+        if memory_limit is not None:
+            updates["memory_limit"] = memory_limit
+        self.store.update_app_settings(updates)
+        if history_limit is not None:
+            self._history_limit = history_limit
+            self.chat._history_limit = history_limit
+        if memory_limit is not None:
             self._memory_limit = memory_limit
             self.chat._memory_limit = memory_limit
         return await self.settings_get()
@@ -357,10 +431,16 @@ class Backend:
                 "configured": False,
                 "reason": "no configuration file",
                 "streaming": False,
+                "credential_store_available": self._credential_store_available,
             }
         model = config.models.get(config.default_model)
         if model is None:
-            return {"configured": False, "reason": "default model missing", "streaming": False}
+            return {
+                "configured": False,
+                "reason": "default model missing",
+                "streaming": False,
+                "credential_store_available": self._credential_store_available,
+            }
         env_name = model.resolved_api_key_env
         env = os.environ if self._env is None else self._env
         has_key = bool(env_name and env.get(env_name))
@@ -374,7 +454,44 @@ class Backend:
             "base_url": model.resolved_base_url,
             "agent_runtime_available": _agent_extra_installed(),
             "streaming": self.streaming and model.capabilities.streaming,
+            "credential_store_available": self._credential_store_available,
+            "credential_in_vault": bool(env_name and env_name in self._vault_env_names),
         }
+
+    def _default_provider_key_env(self) -> str:
+        config = self._load_config()
+        if config is None:
+            raise ValueError("provider configuration is not available")
+        model = config.models.get(config.default_model)
+        if model is None:
+            raise ValueError("the default provider model is not configured")
+        env_name = model.resolved_api_key_env
+        if not isinstance(env_name, str) or not env_name:
+            raise ValueError("the configured provider does not use an API credential")
+        return env_name
+
+    async def provider_credential_set(self, secret: str) -> dict[str, Any]:
+        env_name = self._default_provider_key_env()
+        environment = self._credential_environment()
+        self._credential_original_env.setdefault(env_name, environment.get(env_name))
+        self._credential_vault.set(env_name, secret)
+        environment[env_name] = secret
+        self._vault_env_names.add(env_name)
+        self._credential_store_available = True
+        return {"stored": True, "api_key_env": env_name}
+
+    async def provider_credential_delete(self) -> dict[str, Any]:
+        env_name = self._default_provider_key_env()
+        deleted = self._credential_vault.delete(env_name)
+        self._vault_env_names.discard(env_name)
+        if env_name in self._credential_original_env:
+            original = self._credential_original_env.pop(env_name)
+            environment = self._credential_environment()
+            if original is None:
+                environment.pop(env_name, None)
+            else:
+                environment[env_name] = original
+        return {"deleted": deleted, "api_key_env": env_name}
 
     # ------------------------------------------------------------------
     async def task_list(self, *, limit: int) -> list[dict[str, Any]]:

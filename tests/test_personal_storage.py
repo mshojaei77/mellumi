@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,22 @@ def test_store_persists_conversations_and_messages(tmp_path: Path) -> None:
         assert reopened._conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     finally:
         reopened.close()
+
+
+def test_version_one_store_migrates_to_include_settings(tmp_path: Path) -> None:
+    db_path = tmp_path / "reactor.db"
+    with PersonalStore(db_path) as store:
+        conversation_id = store.create_conversation("Existing data")
+
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("DROP TABLE app_settings")
+        connection.execute("PRAGMA user_version = 1")
+
+    with PersonalStore(db_path) as migrated:
+        assert migrated.get_conversation(conversation_id) is not None
+        migrated.update_app_settings({"history_limit": 12})
+        assert migrated.get_app_settings() == {"history_limit": 12}
+        assert migrated._conn.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
 def test_message_search_uses_fts5_and_returns_snippets(tmp_path: Path) -> None:
@@ -143,7 +160,7 @@ def test_export_contains_conversations_messages_and_memories(
 
         payload = store.export(export_path)
         assert export_path.is_file()
-        assert payload["schema_version"] == 1
+        assert payload["schema_version"] == 2
         assert len(payload["conversations"]) == 1
         assert payload["conversations"][0]["messages"][0]["content"] == ("Remember this export")
         assert len(payload["memories"]) == 1

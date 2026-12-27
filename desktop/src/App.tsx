@@ -1,16 +1,29 @@
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 import {
   cancelChat,
+  cancelTask,
   checkBackend,
+  createConversation,
+  deleteProviderCredential,
+  deleteConversation,
   getProviderStatus,
   getSettings,
   listConversations,
+  listTasks,
+  loadIntegrationCatalog,
+  loadIntegrationConnections,
   loadMessages,
+  renameConversation,
+  saveProviderCredential,
   sendChat,
   subscribeToDesktopEvents,
+  updateSettings,
   type ChatMessage,
   type Conversation,
   type DesktopSettings,
+  type DesktopTask,
+  type IntegrationCatalogItem,
+  type IntegrationConnection,
 } from "./desktopApi";
 import {
   chatDeltaDisposition,
@@ -19,8 +32,15 @@ import {
   type DesktopEvent,
   type ProviderStatus,
 } from "./desktopProtocol";
-import ConversationSidebar from "./components/ConversationSidebar";
+import ConversationSidebar, { type WorkspaceView } from "./components/ConversationSidebar";
 import MessageTimeline from "./components/MessageTimeline";
+import {
+  ActivityWorkspace,
+  IntegrationsWorkspace,
+  SettingsWorkspace,
+  TaskWorkspace,
+  type ActivityEntry,
+} from "./components/WorkspacePanels";
 import "./App.css";
 
 type EngineStatus = "checking" | "ready" | "offline";
@@ -43,7 +63,9 @@ function wait(milliseconds: number): Promise<void> {
 }
 
 function App() {
+  const [activeView, setActiveView] = createSignal<WorkspaceView>("chat");
   const [engineStatus, setEngineStatus] = createSignal<EngineStatus>("checking");
+  const [taskEngineActive, setTaskEngineActive] = createSignal(false);
   const [providerStatus, setProviderStatus] = createSignal<ProviderStatus>();
   const [settings, setSettings] = createSignal<DesktopSettings>();
   const [conversations, setConversations] = createSignal<Conversation[]>([]);
@@ -54,6 +76,21 @@ function App() {
   const [execution, setExecution] = createSignal<ActiveExecution>();
   const [activity, setActivity] = createSignal("");
   const [error, setError] = createSignal("");
+  const [conversationBusy, setConversationBusy] = createSignal(false);
+  const [editingTitle, setEditingTitle] = createSignal(false);
+  const [titleDraft, setTitleDraft] = createSignal("");
+  const [tasks, setTasks] = createSignal<DesktopTask[]>([]);
+  const [tasksLoading, setTasksLoading] = createSignal(false);
+  const [tasksError, setTasksError] = createSignal("");
+  const [cancellingTaskId, setCancellingTaskId] = createSignal<string>();
+  const [integrationCatalog, setIntegrationCatalog] = createSignal<IntegrationCatalogItem[]>([]);
+  const [integrationConnections, setIntegrationConnections] =
+    createSignal<IntegrationConnection[]>([]);
+  const [integrationsLoading, setIntegrationsLoading] = createSignal(false);
+  const [integrationsError, setIntegrationsError] = createSignal("");
+  const [settingsSaving, setSettingsSaving] = createSignal(false);
+  const [credentialSaving, setCredentialSaving] = createSignal(false);
+  const [activityEntries, setActivityEntries] = createSignal<ActivityEntry[]>([]);
   const [mobileHistoryOpen, setMobileHistoryOpen] = createSignal(
     typeof window === "undefined" || window.innerWidth > 700,
   );
@@ -65,6 +102,7 @@ function App() {
   let historyToggle: HTMLButtonElement | undefined;
   let newConversationButton: HTMLButtonElement | undefined;
   let previousHistoryOpen = mobileHistoryOpen();
+  let activitySequence = 0;
 
   const readiness = () => {
     const status = providerStatus();
@@ -84,6 +122,27 @@ function App() {
   };
   const currentConversation = () =>
     conversations().find((item) => item.id === activeConversationId());
+  const viewTitle = () =>
+    ({
+      chat: "Chat",
+      tasks: "Tasks",
+      integrations: "Integrations",
+      activity: "Activity",
+      settings: "Settings",
+    })[activeView()];
+
+  function recordActivity(label: string): void {
+    setActivityEntries((entries) =>
+      [
+        {
+          id: ++activitySequence,
+          timestamp: new Date().toISOString(),
+          label,
+        },
+        ...entries,
+      ].slice(0, 100),
+    );
+  }
 
   createEffect(() => {
     const isOpen = mobileHistoryOpen();
@@ -100,6 +159,50 @@ function App() {
     previousHistoryOpen = isOpen;
   });
 
+  createEffect(() => {
+    const view = activeView();
+    if (view === "tasks") void refreshTasks();
+    if (view === "integrations") void refreshIntegrations();
+  });
+
+  async function refreshTasks(): Promise<void> {
+    setTasksLoading(true);
+    setTasksError("");
+    try {
+      const currentTasks = await listTasks();
+      if (!disposed) setTasks(currentTasks);
+    } catch (failure) {
+      if (!disposed) setTasksError(`Could not load tasks: ${errorText(failure)}`);
+    } finally {
+      if (!disposed) setTasksLoading(false);
+    }
+  }
+
+  async function refreshIntegrations(): Promise<void> {
+    setIntegrationsLoading(true);
+    setIntegrationsError("");
+    const [catalogResult, connectionsResult] = await Promise.allSettled([
+      loadIntegrationCatalog(),
+      loadIntegrationConnections(),
+    ]);
+    if (disposed) return;
+    if (catalogResult.status === "fulfilled") {
+      setIntegrationCatalog(catalogResult.value);
+    } else {
+      setIntegrationsError(`Could not load the integration catalog: ${errorText(catalogResult.reason)}`);
+    }
+    if (connectionsResult.status === "fulfilled") {
+      setIntegrationConnections(connectionsResult.value);
+    } else {
+      setIntegrationsError((current) =>
+        current
+          ? `${current} Saved connection records are also unavailable.`
+          : `Could not load saved connection records: ${errorText(connectionsResult.reason)}`,
+      );
+    }
+    setIntegrationsLoading(false);
+  }
+
   async function initialize(): Promise<void> {
     if (initializationInProgress || disposed) return;
     initializationInProgress = true;
@@ -110,9 +213,11 @@ function App() {
     try {
       let lastFailure: unknown;
       let backendReady = false;
+      let taskWorkerReady = false;
       for (let attempt = 0; attempt < 5; attempt += 1) {
         try {
-          await checkBackend();
+          const capabilities = await checkBackend();
+          taskWorkerReady = capabilities.taskEngineActive;
           backendReady = true;
           break;
         } catch (failure) {
@@ -124,6 +229,7 @@ function App() {
       if (disposed) return;
 
       setEngineStatus("ready");
+      setTaskEngineActive(taskWorkerReady);
       const [providerResult, settingsResult, conversationsResult] = await Promise.allSettled([
         getProviderStatus(),
         getSettings(),
@@ -174,12 +280,25 @@ function App() {
     if (event.event === "system.error") {
       const message = event.payload.message;
       setEngineStatus("offline");
+      recordActivity("Backend reported an error");
       setError(typeof message === "string" ? message : "The ReActor backend stopped.");
       return;
     }
     if (event.event === "system.ready" && engineStatus() !== "ready") {
+      recordActivity("Backend ready");
       void initialize();
       return;
+    }
+    if (event.event === "chat.started") recordActivity("Response started");
+    if (event.event === "chat.completed") recordActivity("Response completed");
+    if (event.event === "chat.cancelled") recordActivity("Response stopped");
+    if (event.event === "chat.failed") recordActivity("Response failed");
+    if (
+      event.event === "chat.activity" &&
+      typeof event.payload.label === "string" &&
+      event.payload.label.length <= 120
+    ) {
+      recordActivity(event.payload.label);
     }
     const startedExecutionId = event.payload.execution_id;
     const startedConversationId = event.payload.conversation_id;
@@ -258,20 +377,37 @@ function App() {
     unlisten?.();
   });
 
-  function startNewConversation(): void {
-    conversationLoad += 1;
-    setActiveConversationId(undefined);
-    setMessages([]);
-    setDraft("");
-    setStreamedReply("");
+  async function startNewConversation(): Promise<void> {
+    if (execution() || conversationBusy()) return;
+    setConversationBusy(true);
     setError("");
-    setActivity("");
-    closeMobileHistory();
+    conversationLoad += 1;
+    try {
+      const conversation = await createConversation();
+      if (disposed) return;
+      setConversations((items) => [
+        conversation,
+        ...items.filter((item) => item.id !== conversation.id),
+      ]);
+      setActiveConversationId(conversation.id);
+      setMessages([]);
+      setDraft("");
+      setStreamedReply("");
+      setActivity("");
+      setEditingTitle(false);
+      closeMobileHistory();
+    } catch (failure) {
+      if (!disposed) setError(`Could not create a conversation: ${errorText(failure)}`);
+    } finally {
+      if (!disposed) setConversationBusy(false);
+    }
   }
 
   async function openConversation(id: string): Promise<void> {
+    if (execution() || conversationBusy()) return;
     const currentLoad = ++conversationLoad;
     setError("");
+    setEditingTitle(false);
     setActiveConversationId(id);
     setMessages([]);
     try {
@@ -281,6 +417,182 @@ function App() {
       if (currentLoad === conversationLoad && !disposed) {
         setError(`Could not open this conversation: ${errorText(failure)}`);
       }
+    }
+  }
+
+  function beginRenameConversation(): void {
+    const conversation = currentConversation();
+    if (!conversation || conversationBusy() || execution()) return;
+    setTitleDraft(conversation.title?.trim() || "New conversation");
+    setEditingTitle(true);
+  }
+
+  async function saveConversationTitle(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    const conversationId = activeConversationId();
+    const title = titleDraft().trim();
+    if (!conversationId || !title || conversationBusy() || execution()) return;
+    setConversationBusy(true);
+    setError("");
+    try {
+      await renameConversation(conversationId, title);
+      if (disposed) return;
+      setConversations((items) =>
+        items.map((item) =>
+          item.id === conversationId
+            ? { ...item, title, updated_at: new Date().toISOString() }
+            : item,
+        ),
+      );
+      setEditingTitle(false);
+    } catch (failure) {
+      if (!disposed) setError(`Could not rename this conversation: ${errorText(failure)}`);
+    } finally {
+      if (!disposed) setConversationBusy(false);
+    }
+  }
+
+  async function saveSettings(historyLimit: number, memoryLimit: number): Promise<void> {
+    if (settingsSaving()) return;
+    setSettingsSaving(true);
+    setError("");
+    try {
+      const saved = await updateSettings({
+        history_limit: historyLimit,
+        memory_limit: memoryLimit,
+      });
+      if (!disposed) {
+        setSettings(saved);
+        recordActivity("Local preferences saved");
+      }
+    } catch (failure) {
+      if (!disposed) setError(`Could not save preferences: ${errorText(failure)}`);
+    } finally {
+      if (!disposed) setSettingsSaving(false);
+    }
+  }
+
+  async function refreshProviderStatus(): Promise<void> {
+    setError("");
+    try {
+      const currentStatus = await getProviderStatus();
+      if (!disposed) setProviderStatus(currentStatus);
+    } catch (failure) {
+      if (!disposed) setError(`Could not read model status: ${errorText(failure)}`);
+    }
+  }
+
+  async function saveProviderSecret(secret: string): Promise<boolean> {
+    if (credentialSaving()) return false;
+    setCredentialSaving(true);
+    setError("");
+    try {
+      await saveProviderCredential(secret);
+      if (!disposed) {
+        setProviderStatus((status) =>
+          status
+            ? {
+                ...status,
+                has_api_key: true,
+                credential_store_available: true,
+                credential_in_vault: true,
+              }
+            : status,
+        );
+        recordActivity("Provider credential stored in the OS vault");
+      }
+      return true;
+    } catch (failure) {
+      if (!disposed) setError(`Could not store the provider credential: ${errorText(failure)}`);
+      return false;
+    } finally {
+      if (!disposed) setCredentialSaving(false);
+    }
+  }
+
+  async function removeProviderSecret(): Promise<boolean> {
+    if (credentialSaving()) return false;
+    setCredentialSaving(true);
+    setError("");
+    try {
+      const deleted = await deleteProviderCredential();
+      if (deleted) recordActivity("Provider credential removed from the OS vault");
+      try {
+        const currentStatus = await getProviderStatus();
+        if (!disposed) setProviderStatus(currentStatus);
+      } catch (failure) {
+        if (!disposed) {
+          setError(
+            deleted
+              ? `Credential removed, but status could not be refreshed: ${errorText(failure)}`
+              : `No stored credential was removed, and status could not be refreshed: ${errorText(failure)}`,
+          );
+        }
+      }
+      return deleted;
+    } catch (failure) {
+      if (!disposed) setError(`Could not remove the provider credential: ${errorText(failure)}`);
+      return false;
+    } finally {
+      if (!disposed) setCredentialSaving(false);
+    }
+  }
+
+  async function cancelSavedTask(taskId: string): Promise<void> {
+    if (cancellingTaskId()) return;
+    setCancellingTaskId(taskId);
+    setTasksError("");
+    try {
+      const cancelled = await cancelTask(taskId);
+      if (!cancelled) throw new Error("The task is no longer cancellable.");
+      if (!disposed) recordActivity("Saved task cancelled");
+      await refreshTasks();
+    } catch (failure) {
+      if (!disposed) setTasksError(`Could not cancel this task: ${errorText(failure)}`);
+    } finally {
+      if (!disposed) setCancellingTaskId(undefined);
+    }
+  }
+
+  async function removeConversation(): Promise<void> {
+    const conversation = currentConversation();
+    if (!conversation || conversationBusy() || execution()) return;
+    const title = conversation.title?.trim() || "Untitled conversation";
+    if (!window.confirm(`Delete “${title}” and its saved messages? This cannot be undone.`)) return;
+    setConversationBusy(true);
+    setError("");
+    try {
+      const deleted = await deleteConversation(conversation.id);
+      if (!deleted) throw new Error("The conversation was already removed.");
+      if (disposed) return;
+      conversationLoad += 1;
+      const remaining = conversations().filter((item) => item.id !== conversation.id);
+      setConversations(remaining);
+      setActiveConversationId(undefined);
+      setMessages([]);
+      setDraft("");
+      setStreamedReply("");
+      setActivity("");
+      setEditingTitle(false);
+      if (remaining[0]) {
+        const nextConversation = remaining[0];
+        const currentLoad = ++conversationLoad;
+        setActiveConversationId(nextConversation.id);
+        try {
+          const loaded = await loadMessages(nextConversation.id);
+          if (currentLoad === conversationLoad && !disposed) setMessages(loaded);
+        } catch (failure) {
+          if (currentLoad === conversationLoad && !disposed) {
+            setError(
+              `Conversation deleted, but the next conversation could not be opened: ${errorText(failure)}`,
+            );
+          }
+        }
+      }
+    } catch (failure) {
+      if (!disposed) setError(`Could not delete this conversation: ${errorText(failure)}`);
+    } finally {
+      if (!disposed) setConversationBusy(false);
     }
   }
 
@@ -460,8 +772,9 @@ function App() {
       <ConversationSidebar
         conversations={conversations()}
         selectedId={activeConversationId()}
+        selectedView={activeView()}
         mobileOpen={mobileHistoryOpen()}
-        disabled={Boolean(execution())}
+        disabled={Boolean(execution()) || conversationBusy()}
         onRailRef={(element) => {
           historyRail = element;
         }}
@@ -470,6 +783,7 @@ function App() {
         }}
         onNew={startNewConversation}
         onSelect={(id) => void openConversation(id)}
+        onNavigate={(view) => setActiveView(view)}
         onClose={closeMobileHistory}
       />
 
@@ -483,13 +797,14 @@ function App() {
             type="button"
             aria-expanded={mobileHistoryOpen()}
             aria-controls="conversation-history"
+            aria-label={activeView() === "chat" ? "Open conversation history" : "Open workspace menu"}
             onClick={() => setMobileHistoryOpen(!mobileHistoryOpen())}
           >
-            History
+            {activeView() === "chat" ? "History" : "Menu"}
           </button>
           <div class="workspace-heading">
-            <h1>Chat</h1>
-            <p>{providerName()}</p>
+            <h1>{viewTitle()}</h1>
+            <p>{activeView() === "chat" ? providerName() : "ReActor workspace"}</p>
           </div>
           <span
             class="engine-state"
@@ -507,6 +822,59 @@ function App() {
           </span>
         </header>
 
+        <Show when={activeView() === "chat" && currentConversation()}>
+          <div class="conversation-actions" aria-label="Conversation actions">
+            <Show
+              when={!editingTitle()}
+              fallback={
+                <form class="rename-conversation-form" onSubmit={(event) => void saveConversationTitle(event)}>
+                  <input
+                    aria-label="Conversation title"
+                    maxlength="160"
+                    required
+                    value={titleDraft()}
+                    onInput={(event) => setTitleDraft(event.currentTarget.value)}
+                    disabled={conversationBusy() || Boolean(execution())}
+                  />
+                  <button
+                    class="conversation-action-primary"
+                    type="submit"
+                    disabled={!titleDraft().trim() || conversationBusy() || Boolean(execution())}
+                  >
+                    {conversationBusy() ? "Saving…" : "Save"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingTitle(false)}
+                    disabled={conversationBusy()}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              }
+            >
+              <span class="conversation-actions-title">
+                {currentConversation()?.title?.trim() || "Untitled conversation"}
+              </span>
+              <button
+                type="button"
+                onClick={beginRenameConversation}
+                disabled={conversationBusy() || Boolean(execution())}
+              >
+                Rename
+              </button>
+              <button
+                class="conversation-action-danger"
+                type="button"
+                onClick={() => void removeConversation()}
+                disabled={conversationBusy() || Boolean(execution())}
+              >
+                Delete
+              </button>
+            </Show>
+          </div>
+        </Show>
+
         <Show when={error()}>
           <div class="error-banner" role="alert">
             <p>{error()}</p>
@@ -518,7 +886,12 @@ function App() {
           </div>
         </Show>
 
-        <Show when={engineStatus() === "offline" || (engineStatus() === "ready" && !canChat())}>
+        <Show
+          when={
+            activeView() === "chat" &&
+            (engineStatus() === "offline" || (engineStatus() === "ready" && !canChat()))
+          }
+        >
           <section class="setup-notice" aria-labelledby="setup-title">
             <span class="notice-rule" aria-hidden="true" />
             <h2 id="setup-title">
@@ -540,7 +913,9 @@ function App() {
                 : readiness() === "runtime-missing"
                   ? "This environment is missing ReActor’s model runtime. Reinstall or repair the desktop backend before starting a request."
                 : readiness() === "credential-missing"
-                  ? "Provider credentials cannot be added in this build. No key is read from the UI or shown here."
+                  ? providerStatus()?.credential_store_available
+                    ? "This model needs a credential. Store it in the operating-system vault from Settings."
+                    : "This model needs a credential, but the operating-system credential store is unavailable. ReActor will not save it to a plain-text file."
                   : "No model profile is configured. Provider setup is not available in this build yet."}
             </p>
             <Show when={settings()?.config_path}>
@@ -548,60 +923,114 @@ function App() {
                 Configuration file <code dir="ltr">{settings()?.config_path}</code>
               </p>
             </Show>
+            <Show
+              when={
+                readiness() === "credential-missing" &&
+                providerStatus()?.credential_store_available
+              }
+            >
+              <button
+                class="setup-settings-action"
+                type="button"
+                onClick={() => setActiveView("settings")}
+              >
+                Open provider settings
+              </button>
+            </Show>
           </section>
         </Show>
 
-        <MessageTimeline
-          messages={messages()}
-          pending={Boolean(execution())}
-          activity={execution()?.cancelRequested ? "Stopping the response" : activity()}
-          streamingText={streamedReply()}
-          conversationTitle={currentConversation()?.title || undefined}
-        />
+        <Show when={activeView() === "chat"}>
+          <MessageTimeline
+            messages={messages()}
+            pending={Boolean(execution())}
+            activity={execution()?.cancelRequested ? "Stopping the response" : activity()}
+            streamingText={streamedReply()}
+            conversationTitle={currentConversation()?.title || undefined}
+          />
 
-        <form class="composer" onSubmit={(event) => void submitMessage(event)}>
-          <label for="message-draft">Message ReActor</label>
-          <div class="composer-controls">
-            <textarea
-              id="message-draft"
-              dir="auto"
-              rows="2"
-              maxlength="12000"
-              value={draft()}
-              onInput={(event) => setDraft(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey) {
-                  event.preventDefault();
-                  event.currentTarget.form?.requestSubmit();
+          <form class="composer" onSubmit={(event) => void submitMessage(event)}>
+            <label for="message-draft">Message ReActor</label>
+            <div class="composer-controls">
+              <textarea
+                id="message-draft"
+                dir="auto"
+                rows="2"
+                maxlength="12000"
+                value={draft()}
+                onInput={(event) => setDraft(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }}
+                aria-keyshortcuts="Enter"
+                placeholder={
+                  canChat()
+                    ? "Ask a question or describe what you need."
+                    : "Configure a model before starting a new request."
                 }
-              }}
-              aria-keyshortcuts="Enter"
-              placeholder={
-                canChat()
-                  ? "Ask a question or describe what you need."
-                  : "Configure a model before starting a new request."
-              }
-              disabled={!canChat() || Boolean(execution())}
-            />
-            <Show
-              when={execution()}
-              fallback={
-                <button class="send-button" type="submit" disabled={!canChat() || !draft().trim()}>
-                  Send
+                disabled={!canChat() || Boolean(execution())}
+              />
+              <Show
+                when={execution()}
+                fallback={
+                  <button class="send-button" type="submit" disabled={!canChat() || !draft().trim()}>
+                    Send
+                  </button>
+                }
+              >
+                <button class="stop-button" type="button" onClick={() => void stopResponse()}>
+                  {execution()?.cancelRequested ? "Stopping…" : "Stop"}
                 </button>
-              }
-            >
-              <button class="stop-button" type="button" onClick={() => void stopResponse()}>
-                {execution()?.cancelRequested ? "Stopping…" : "Stop"}
-              </button>
-            </Show>
-          </div>
-          <p class="composer-note">
-            {canChat()
-              ? "Enter sends. Shift+Enter adds a line. Stop cancels the active request."
-              : "Conversation history remains available while model setup is incomplete."}
-          </p>
-        </form>
+              </Show>
+            </div>
+            <p class="composer-note">
+              {canChat()
+                ? "Enter sends. Shift+Enter adds a line. Stop cancels the active request."
+                : "Conversation history remains available while model setup is incomplete."}
+            </p>
+          </form>
+        </Show>
+
+        <Show when={activeView() === "tasks"}>
+          <TaskWorkspace
+            tasks={tasks()}
+            taskEngineActive={taskEngineActive()}
+            loading={tasksLoading()}
+            error={tasksError()}
+            cancellingId={cancellingTaskId()}
+            onRefresh={() => void refreshTasks()}
+            onCancel={(taskId) => void cancelSavedTask(taskId)}
+          />
+        </Show>
+        <Show when={activeView() === "integrations"}>
+          <IntegrationsWorkspace
+            catalog={integrationCatalog()}
+            connections={integrationConnections()}
+            loading={integrationsLoading()}
+            error={integrationsError()}
+            onRefresh={() => void refreshIntegrations()}
+          />
+        </Show>
+        <Show when={activeView() === "activity"}>
+          <ActivityWorkspace entries={activityEntries()} />
+        </Show>
+        <Show when={activeView() === "settings"}>
+          <SettingsWorkspace
+            settings={settings()}
+            provider={providerStatus()}
+            saving={settingsSaving()}
+            credentialSaving={credentialSaving()}
+            onSave={(historyLimit, memoryLimit) =>
+              void saveSettings(historyLimit, memoryLimit)
+            }
+            onSaveCredential={saveProviderSecret}
+            onDeleteCredential={removeProviderSecret}
+            onRefreshProvider={() => void refreshProviderStatus()}
+          />
+        </Show>
       </main>
     </div>
   );

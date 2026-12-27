@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import sys
+import types
 from collections.abc import Callable
 from pathlib import Path
 
@@ -162,6 +163,40 @@ async def test_hello_health_and_settings(tmp_path: Path) -> None:
         backend.shutdown()
 
 
+async def test_settings_update_is_atomic_and_survives_backend_restart(tmp_path: Path) -> None:
+    backend = make_backend(tmp_path)
+    dispatcher = Dispatcher(backend)
+    try:
+        rejected = await call_raw(
+            dispatcher,
+            "settings.update",
+            {"history_limit": 4, "memory_limit": 100},
+        )
+        assert rejected.error is not None
+        assert rejected.error.code == "INVALID_PARAMS"
+        unchanged = await call(dispatcher, "settings.get", {})
+        assert unchanged["history_limit"] == 8
+        assert unchanged["memory_limit"] == 5
+
+        updated = await call(
+            dispatcher,
+            "settings.update",
+            {"history_limit": 4, "memory_limit": 2},
+        )
+        assert updated["settings"]["history_limit"] == 4
+        assert updated["settings"]["memory_limit"] == 2
+    finally:
+        backend.shutdown()
+
+    restarted = make_backend(tmp_path)
+    try:
+        settings = await call(Dispatcher(restarted), "settings.get", {})
+        assert settings["history_limit"] == 4
+        assert settings["memory_limit"] == 2
+    finally:
+        restarted.shutdown()
+
+
 async def test_chat_uses_real_chat_service_and_persists(tmp_path: Path) -> None:
     runner = FakeRunner(reply="the answer")
     backend = make_backend(tmp_path, runner=runner)
@@ -198,6 +233,70 @@ async def test_chat_uses_real_chat_service_and_persists(tmp_path: Path) -> None:
             dispatcher, "chat.history", {"conversation_id": first["conversation_id"]}
         )
         assert history_after["messages"] == []
+    finally:
+        backend.shutdown()
+
+
+async def test_conversations_can_be_created_renamed_and_recovered(tmp_path: Path) -> None:
+    backend = make_backend(tmp_path)
+    dispatcher = Dispatcher(backend)
+    try:
+        created = await call(
+            dispatcher,
+            "chat.conversations.create",
+            {"title": "Weekend plans"},
+            "create-conversation",
+        )
+        conversation_id = created["conversation_id"]
+        assert created["conversation"]["title"] == "Weekend plans"
+
+        renamed = await call(
+            dispatcher,
+            "chat.conversations.rename",
+            {"conversation_id": conversation_id, "title": "Trip planning"},
+            "rename-conversation",
+        )
+        assert renamed["renamed"] is True
+        assert renamed["title"] == "Trip planning"
+    finally:
+        backend.shutdown()
+
+    restarted = make_backend(tmp_path)
+    try:
+        conversations = await call(Dispatcher(restarted), "chat.conversations.list", {})
+        assert conversations["conversations"][0]["id"] == conversation_id
+        assert conversations["conversations"][0]["title"] == "Trip planning"
+    finally:
+        restarted.shutdown()
+
+
+async def test_conversation_rename_rejects_empty_titles(tmp_path: Path) -> None:
+    backend = make_backend(tmp_path)
+    dispatcher = Dispatcher(backend)
+    try:
+        created = await call(dispatcher, "chat.conversations.create", {"title": "Existing"})
+        response = await call_raw(
+            dispatcher,
+            "chat.conversations.rename",
+            {"conversation_id": created["conversation_id"], "title": "  "},
+        )
+        assert response.error is not None
+        assert response.error.code == "INVALID_PARAMS"
+    finally:
+        backend.shutdown()
+
+
+async def test_conversation_create_rejects_whitespace_only_title(tmp_path: Path) -> None:
+    backend = make_backend(tmp_path)
+    dispatcher = Dispatcher(backend)
+    try:
+        response = await call_raw(
+            dispatcher,
+            "chat.conversations.create",
+            {"title": "   "},
+        )
+        assert response.error is not None
+        assert response.error.code == "INVALID_PARAMS"
     finally:
         backend.shutdown()
 
@@ -470,6 +569,152 @@ async def test_provider_readiness_reports_missing_credentials_and_stream_capabil
     try:
         assert backend.streaming is False
         assert (await backend.provider_status())["streaming"] is False
+    finally:
+        backend.shutdown()
+
+
+async def test_provider_credentials_use_the_os_vault_and_can_be_removed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored: dict[str, str] = {}
+    keyring = types.ModuleType("keyring")
+    keyring.core = types.SimpleNamespace(recommended=lambda backend: True)
+    keyring.get_keyring = lambda: object()
+    keyring.get_password = lambda service, username: stored.get(f"{service}:{username}")
+    keyring.set_password = lambda service, username, password: stored.__setitem__(
+        f"{service}:{username}", password
+    )
+    keyring.delete_password = lambda service, username: stored.pop(f"{service}:{username}")
+    monkeypatch.setitem(sys.modules, "keyring", keyring)
+
+    config_path = write_config(
+        tmp_path,
+        {
+            "models": {
+                "default": {
+                    "provider": "openrouter",
+                    "model": "configured-model",
+                    "api_key_env": "TEST_PROVIDER_KEY",
+                }
+            }
+        },
+    )
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=str(config_path),
+        runner=FakeRunner(),
+        env={},
+        load_env_file=False,
+    )
+    dispatcher = Dispatcher(backend)
+    try:
+        before = await call(dispatcher, "provider.status", {})
+        assert before["credential_store_available"] is True
+        assert before["has_api_key"] is False
+
+        saved = await call(
+            dispatcher,
+            "provider.credential.set",
+            {"secret": "test-only synthetic credential"},
+        )
+        assert saved == {"stored": True, "api_key_env": "TEST_PROVIDER_KEY"}
+        assert len(stored) == 1
+        backend.shutdown()
+        backend = Backend(
+            db_path=tmp_path / "reactor.db",
+            config_path=str(config_path),
+            runner=FakeRunner(),
+            env={},
+            load_env_file=False,
+        )
+        dispatcher = Dispatcher(backend)
+        after = await call(dispatcher, "provider.status", {})
+        assert after["has_api_key"] is True
+
+        removed = await call(dispatcher, "provider.credential.delete", {})
+        assert removed == {"deleted": True, "api_key_env": "TEST_PROVIDER_KEY"}
+        assert stored == {}
+        assert (await call(dispatcher, "provider.status", {}))["has_api_key"] is False
+    finally:
+        backend.shutdown()
+
+
+async def test_provider_vault_credential_uses_inherited_desktop_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored: dict[str, str] = {}
+    keyring = types.ModuleType("keyring")
+    keyring.core = types.SimpleNamespace(recommended=lambda backend: True)
+    keyring.get_keyring = lambda: object()
+    keyring.get_password = lambda service, username: stored.get(f"{service}:{username}")
+    keyring.set_password = lambda service, username, password: stored.__setitem__(
+        f"{service}:{username}", password
+    )
+    keyring.delete_password = lambda service, username: stored.pop(f"{service}:{username}")
+    monkeypatch.setitem(sys.modules, "keyring", keyring)
+    monkeypatch.delenv("TEST_PROVIDER_KEY", raising=False)
+    monkeypatch.setenv("AI_PROVIDER", "")
+
+    config_path = write_config(
+        tmp_path,
+        {
+            "models": {
+                "default": {
+                    "provider": "openrouter",
+                    "model": "configured-model",
+                    "api_key_env": "TEST_PROVIDER_KEY",
+                }
+            }
+        },
+    )
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=str(config_path),
+        runner=FakeRunner(),
+        env=None,
+        load_env_file=False,
+    )
+    dispatcher = Dispatcher(backend)
+    try:
+        saved = await call(
+            dispatcher,
+            "provider.credential.set",
+            {"secret": "test-only inherited-env credential"},
+        )
+        assert saved == {"stored": True, "api_key_env": "TEST_PROVIDER_KEY"}
+        assert len(stored) == 1
+        assert backend._credential_environment().get("TEST_PROVIDER_KEY") is not None
+        assert os.environ.get("TEST_PROVIDER_KEY") is not None
+        assert (await call(dispatcher, "provider.status", {}))["has_api_key"] is True
+
+        await call(dispatcher, "provider.credential.delete", {})
+        assert "TEST_PROVIDER_KEY" not in os.environ
+        assert (await call(dispatcher, "provider.status", {}))["has_api_key"] is False
+
+        monkeypatch.setenv("TEST_PROVIDER_KEY", "test-only process credential")
+        previous = Backend(
+            db_path=tmp_path / "reactor.db",
+            config_path=str(config_path),
+            runner=FakeRunner(),
+            env=None,
+            load_env_file=False,
+        )
+        previous_dispatcher = Dispatcher(previous)
+        try:
+            await call(
+                previous_dispatcher,
+                "provider.credential.set",
+                {"secret": "test-only replacement credential"},
+            )
+            await call(previous_dispatcher, "provider.credential.delete", {})
+            assert os.environ["TEST_PROVIDER_KEY"] == "test-only process credential"
+            status = await call(previous_dispatcher, "provider.status", {})
+            assert status["has_api_key"] is True
+            assert status["credential_in_vault"] is False
+        finally:
+            previous.shutdown()
     finally:
         backend.shutdown()
 

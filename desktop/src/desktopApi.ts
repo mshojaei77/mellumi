@@ -5,6 +5,7 @@ import { decodeDesktopEvent, type DesktopEvent, type ProviderStatus } from "./de
 export interface Conversation {
   id: string;
   title: string | null;
+  created_at: string;
   updated_at: string;
   message_count: number;
   last_message: string | null;
@@ -31,6 +32,44 @@ export interface ChatResult {
 export interface DesktopSettings {
   config_path: string | null;
   data_dir: string;
+  history_limit: number;
+  memory_limit: number;
+}
+
+export interface DesktopTask {
+  id: string;
+  prompt: string;
+  state: string;
+  runner: string;
+  next_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  attempt: number;
+  last_error: string | null;
+  last_result: string | null;
+  schedule: Record<string, unknown>;
+}
+
+export interface IntegrationCatalogItem {
+  id: string;
+  name: string;
+  description: string;
+  capabilities: string[];
+  required_permissions: string[];
+  auth: string;
+  setup: string;
+  status: string;
+}
+
+export interface IntegrationConnection {
+  id: string;
+  integration_id: string;
+  display_name: string;
+  enabled: boolean;
+  last_health: string | null;
+  last_error: string | null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -54,6 +93,31 @@ function requiredString(
   return fieldValue;
 }
 
+function parseConversation(item: unknown): Conversation {
+  const value = record(item, "conversation");
+  const title = value.title;
+  const lastMessage = value.last_message;
+  if (
+    typeof value.id !== "string" ||
+    typeof value.created_at !== "string" ||
+    typeof value.updated_at !== "string" ||
+    typeof value.message_count !== "number" ||
+    !Number.isInteger(value.message_count) ||
+    (title !== null && typeof title !== "string") ||
+    (lastMessage !== undefined && lastMessage !== null && typeof lastMessage !== "string")
+  ) {
+    throw new Error("The backend returned invalid conversation data.");
+  }
+  return {
+    id: value.id,
+    title,
+    created_at: value.created_at,
+    updated_at: value.updated_at,
+    message_count: value.message_count,
+    last_message: lastMessage ?? null,
+  };
+}
+
 async function rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   return invoke<T>("rpc", { method, params });
 }
@@ -67,7 +131,7 @@ export async function subscribeToDesktopEvents(
   });
 }
 
-export async function checkBackend(): Promise<void> {
+export async function checkBackend(): Promise<{ taskEngineActive: boolean }> {
   const hello = record(await rpc<unknown>("system.hello"), "handshake");
   if (hello.protocol_version !== 1) {
     throw new Error("The ReActor backend uses an incompatible protocol.");
@@ -76,6 +140,11 @@ export async function checkBackend(): Promise<void> {
   if (health.ok !== true || health.protocol_version !== 1) {
     throw new Error("The ReActor backend did not report readiness.");
   }
+  const runtime = record(health.runtime, "runtime capabilities");
+  if (typeof runtime.task_engine !== "boolean") {
+    throw new Error("The backend returned invalid runtime capabilities.");
+  }
+  return { taskEngineActive: runtime.task_engine };
 }
 
 export async function getProviderStatus(): Promise<ProviderStatus> {
@@ -119,50 +188,121 @@ export async function getProviderStatus(): Promise<ProviderStatus> {
     }
     status.streaming = value.streaming;
   }
+  for (const field of ["credential_store_available", "credential_in_vault"] as const) {
+    const fieldValue = value[field];
+    if (fieldValue !== undefined && typeof fieldValue !== "boolean") {
+      throw new Error("The backend returned an invalid provider status.");
+    }
+    if (typeof fieldValue === "boolean") status[field] = fieldValue;
+  }
   return status;
+}
+
+export async function saveProviderCredential(secret: string): Promise<void> {
+  const result = record(
+    await rpc<unknown>("provider.credential.set", { secret }),
+    "credential storage response",
+  );
+  if (result.stored !== true || typeof result.api_key_env !== "string") {
+    throw new Error("The backend did not confirm secure credential storage.");
+  }
+}
+
+export async function deleteProviderCredential(): Promise<boolean> {
+  const result = record(
+    await rpc<unknown>("provider.credential.delete"),
+    "credential removal response",
+  );
+  if (typeof result.deleted !== "boolean" || typeof result.api_key_env !== "string") {
+    throw new Error("The backend returned an invalid credential removal response.");
+  }
+  return result.deleted;
 }
 
 export async function getSettings(): Promise<DesktopSettings> {
   const value = record(await rpc<unknown>("settings.get"), "settings");
   if (
     (value.config_path !== null && typeof value.config_path !== "string") ||
-    typeof value.data_dir !== "string"
+    typeof value.data_dir !== "string" ||
+    typeof value.history_limit !== "number" ||
+    !Number.isInteger(value.history_limit) ||
+    typeof value.memory_limit !== "number" ||
+    !Number.isInteger(value.memory_limit)
   ) {
     throw new Error("The backend returned invalid settings.");
   }
   return {
     config_path: value.config_path,
     data_dir: value.data_dir,
+    history_limit: value.history_limit,
+    memory_limit: value.memory_limit,
   };
 }
 
+export async function updateSettings(
+  values: Partial<Pick<DesktopSettings, "history_limit" | "memory_limit">>,
+): Promise<DesktopSettings> {
+  const result = record(await rpc<unknown>("settings.update", values), "settings update");
+  const settings = record(result.settings, "updated settings");
+  if (
+    (settings.config_path !== null && typeof settings.config_path !== "string") ||
+    typeof settings.data_dir !== "string" ||
+    typeof settings.history_limit !== "number" ||
+    !Number.isInteger(settings.history_limit) ||
+    typeof settings.memory_limit !== "number" ||
+    !Number.isInteger(settings.memory_limit)
+  ) {
+    throw new Error("The backend returned invalid updated settings.");
+  }
+  return {
+    config_path: settings.config_path,
+    data_dir: settings.data_dir,
+    history_limit: settings.history_limit,
+    memory_limit: settings.memory_limit,
+  };
+}
 export async function listConversations(): Promise<Conversation[]> {
   const result = record(await rpc<unknown>("chat.conversations.list", { limit: 50 }), "history");
   if (!Array.isArray(result.conversations)) {
     throw new Error("The backend returned invalid conversation history.");
   }
-  return result.conversations.map((item) => {
-    const value = record(item, "conversation");
-    const title = value.title;
-    const lastMessage = value.last_message;
-    if (
-      typeof value.id !== "string" ||
-      typeof value.updated_at !== "string" ||
-      typeof value.message_count !== "number" ||
-      !Number.isInteger(value.message_count) ||
-      (title !== null && typeof title !== "string") ||
-      (lastMessage !== null && typeof lastMessage !== "string")
-    ) {
-      throw new Error("The backend returned invalid conversation history.");
-    }
-    return {
-      id: value.id,
-      title,
-      updated_at: value.updated_at,
-      message_count: value.message_count,
-      last_message: lastMessage,
-    };
-  });
+  return result.conversations.map(parseConversation);
+}
+
+export async function createConversation(title = "New conversation"): Promise<Conversation> {
+  const result = record(
+    await rpc<unknown>("chat.conversations.create", { title }),
+    "created conversation",
+  );
+  if (typeof result.conversation_id !== "string") {
+    throw new Error("The backend returned an invalid created conversation.");
+  }
+  const conversation = parseConversation(result.conversation);
+  if (conversation.id !== result.conversation_id) {
+    throw new Error("The backend returned mismatched conversation identifiers.");
+  }
+  return conversation;
+}
+
+export async function renameConversation(conversationId: string, title: string): Promise<void> {
+  const result = record(
+    await rpc<unknown>("chat.conversations.rename", { conversation_id: conversationId, title }),
+    "conversation rename",
+  );
+  if (result.conversation_id !== conversationId || result.renamed !== true) {
+    throw new Error("The backend did not confirm the conversation rename.");
+  }
+}
+
+export async function deleteConversation(conversationId: string): Promise<boolean> {
+  const value = record(
+    await rpc<unknown>("chat.conversations.delete", { conversation_id: conversationId }),
+    "conversation deletion",
+  );
+  if (typeof value.deleted !== "boolean") {
+    throw new Error("The backend returned an invalid conversation deletion response.");
+  }
+  return value.deleted;
 }
 
 export async function loadMessages(conversationId: string): Promise<ChatMessage[]> {
@@ -244,4 +384,143 @@ export async function cancelChat(executionId: string): Promise<boolean> {
     throw new Error("The backend returned an invalid cancellation response.");
   }
   return value.cancelled;
+}
+
+export async function listTasks(): Promise<DesktopTask[]> {
+  const result = record(await rpc<unknown>("task.list", { limit: 200 }), "task list");
+  if (!Array.isArray(result.tasks)) throw new Error("The backend returned an invalid task list.");
+  return result.tasks.map(parseTask);
+}
+
+export async function getTask(taskId: string): Promise<DesktopTask> {
+  const result = record(await rpc<unknown>("task.get", { task_id: taskId }), "task details");
+  return parseTask(result.task);
+}
+
+function parseTask(item: unknown): DesktopTask {
+  const value = record(item, "task");
+  const nullableString = (field: string): string | null => {
+    const fieldValue = value[field];
+    if (fieldValue !== null && typeof fieldValue !== "string") {
+      throw new Error("The backend returned an invalid task.");
+    }
+    return fieldValue as string | null;
+  };
+  if (
+    typeof value.id !== "string" ||
+    typeof value.prompt !== "string" ||
+    typeof value.state !== "string" ||
+    typeof value.runner !== "string" ||
+    typeof value.created_at !== "string" ||
+    typeof value.updated_at !== "string" ||
+    typeof value.attempt !== "number" ||
+    !isRecord(value.schedule)
+  ) {
+    throw new Error("The backend returned an invalid task.");
+  }
+  return {
+    id: value.id,
+    prompt: value.prompt,
+    state: value.state,
+    runner: value.runner,
+    created_at: value.created_at,
+    updated_at: value.updated_at,
+    next_run_at: nullableString("next_run_at"),
+    started_at: nullableString("started_at"),
+    finished_at: nullableString("finished_at"),
+    attempt: value.attempt,
+    last_error: nullableString("last_error"),
+    last_result: nullableString("last_result"),
+    schedule: value.schedule,
+  };
+}
+
+export async function cancelTask(taskId: string): Promise<boolean> {
+  const result = record(await rpc<unknown>("task.cancel", { task_id: taskId }), "task cancellation");
+  if (typeof result.cancelled !== "boolean") {
+    throw new Error("The backend returned an invalid task cancellation response.");
+  }
+  return result.cancelled;
+}
+
+export async function loadIntegrationCatalog(): Promise<IntegrationCatalogItem[]> {
+  const result = record(
+    await rpc<unknown>("integrations.catalog"),
+    "integration catalog",
+  );
+  if (!Array.isArray(result.integrations)) {
+    throw new Error("The backend returned an invalid integration catalog.");
+  }
+  return result.integrations.map((item) => {
+    const value = record(item, "integration");
+    if (
+      typeof value.id !== "string" ||
+      typeof value.name !== "string" ||
+      typeof value.description !== "string" ||
+      typeof value.auth !== "string" ||
+      typeof value.setup !== "string" ||
+      typeof value.status !== "string" ||
+      !Array.isArray(value.capabilities) ||
+      !Array.isArray(value.required_permissions)
+    ) {
+      throw new Error("The backend returned an invalid integration.");
+    }
+    return {
+      id: value.id,
+      name: value.name,
+      description: value.description,
+      auth: value.auth,
+      setup: value.setup,
+      status: value.status,
+      capabilities: value.capabilities.filter((entry): entry is string => typeof entry === "string"),
+      required_permissions: value.required_permissions.filter(
+        (entry): entry is string => typeof entry === "string",
+      ),
+    };
+  });
+}
+
+export async function loadIntegrationConnections(): Promise<IntegrationConnection[]> {
+  const result = record(
+    await rpc<unknown>("integrations.connections"),
+    "integration connections",
+  );
+  if (!Array.isArray(result.connections)) {
+    throw new Error("The backend returned an invalid integration connections list.");
+  }
+  return result.connections.map((item) => {
+    const value = record(item, "integration connection");
+    if (
+      typeof value.id !== "string" ||
+      typeof value.integration_id !== "string" ||
+      typeof value.display_name !== "string" ||
+      typeof value.enabled !== "boolean"
+    ) {
+      throw new Error("The backend returned an invalid integration connection.");
+    }
+    const lastHealth = value.last_health;
+    const lastError = value.last_error;
+    if (
+      (lastHealth !== null && typeof lastHealth !== "string") ||
+      (lastError !== null && typeof lastError !== "string")
+    ) {
+      throw new Error("The backend returned an invalid integration connection.");
+    }
+    return {
+      id: value.id,
+      integration_id: value.integration_id,
+      display_name: value.display_name,
+      enabled: value.enabled,
+      last_health: lastHealth,
+      last_error: lastError,
+    };
+  });
+}
+
+export async function setIntegrationEnabled(connectionId: string, enabled: boolean): Promise<boolean> {
+  const result = record(
+    await rpc<unknown>("integrations.set_enabled", { connection_id: connectionId, enabled }),
+    "integration update",
+  );
+  return result.enabled === true;
 }

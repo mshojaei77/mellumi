@@ -23,7 +23,7 @@ from typing import Any, Literal
 MessageRole = Literal["system", "user", "assistant", "tool"]
 MemoryKind = Literal["fact", "preference", "episode", "procedure", "prospective"]
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _MAX_CONTENT_CHARS = 2_000_000
 _MESSAGE_ROLES: tuple[str, ...] = ("system", "user", "assistant", "tool")
 _MEMORY_KINDS: tuple[str, ...] = (
@@ -115,6 +115,12 @@ CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
        SET content = new.content, context = new.context
      WHERE rowid = old.rowid;
 END;
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -197,14 +203,23 @@ class PersonalStore:
             version = int(self._conn.execute("PRAGMA user_version").fetchone()[0])
             if version == _SCHEMA_VERSION:
                 return
-            if version != 0:
+            if version == 0:
+                self._conn.executescript(_SCHEMA)
+                self._conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+                return
+            if version == 1:
+                with self._conn:
+                    self._conn.execute(
+                        "CREATE TABLE IF NOT EXISTS app_settings ("
+                        "key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)"
+                    )
+                    self._conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+                return
+            if version != _SCHEMA_VERSION:
                 raise RuntimeError(
                     f"Database schema {version} is not compatible with this build "
                     f"(expected {_SCHEMA_VERSION})"
                 )
-            with self._conn:
-                self._conn.executescript(_SCHEMA)
-                self._conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -220,6 +235,26 @@ class PersonalStore:
         with self._lock:
             self._conn.close()
 
+    def get_app_settings(self) -> dict[str, Any]:
+        with self._lock:
+            rows = self._conn.execute("SELECT key, value FROM app_settings").fetchall()
+        return {row["key"]: _parse_json(row["value"], None) for row in rows}
+
+    def update_app_settings(self, values: dict[str, Any]) -> None:
+        if not values:
+            return
+        now = utcnow()
+        with self._transaction() as conn:
+            conn.executemany(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                "updated_at = excluded.updated_at",
+                [
+                    (key, json.dumps(value, ensure_ascii=False), now)
+                    for key, value in values.items()
+                ],
+            )
+
     def __enter__(self) -> PersonalStore:
         return self
 
@@ -230,14 +265,30 @@ class PersonalStore:
     # Conversations and messages
     # ------------------------------------------------------------------
     def create_conversation(self, title: str | None = None) -> str:
+        clean_title = (title or "").strip()
+        if len(clean_title) > 160:
+            raise ValueError("conversation title must be at most 160 characters")
         conversation_id = _new_id()
         now = utcnow()
         with self._transaction() as conn:
             conn.execute(
                 "INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                (conversation_id, title or "", now, now),
+                (conversation_id, clean_title, now, now),
             )
         return conversation_id
+
+    def rename_conversation(self, conversation_id: str, title: str) -> bool:
+        clean_title = title.strip()
+        if not clean_title:
+            raise ValueError("conversation title must not be empty")
+        if len(clean_title) > 160:
+            raise ValueError("conversation title must be at most 160 characters")
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
+                (clean_title, utcnow(), conversation_id),
+            )
+            return cursor.rowcount > 0
 
     def add_message(
         self,
@@ -550,6 +601,7 @@ class PersonalStore:
             "exported_at": utcnow(),
             "conversations": conversations,
             "memories": memories,
+            "settings": self.get_app_settings(),
         }
         if path is not None:
             target = Path(path).expanduser()

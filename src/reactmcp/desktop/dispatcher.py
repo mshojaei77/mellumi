@@ -48,11 +48,15 @@ class Dispatcher:
         self.register("chat.cancel", self._chat_cancel)
         self.register("chat.history", self._chat_history)
         self.register("chat.conversations.list", self._conversations_list)
+        self.register("chat.conversations.create", self._conversations_create)
+        self.register("chat.conversations.rename", self._conversations_rename)
         self.register("chat.conversations.delete", self._conversations_delete)
         self.register("settings.get", self._settings_get)
         self.register("settings.update", self._settings_update)
         self.register("provider.list", self._provider_list)
         self.register("provider.status", self._provider_status)
+        self.register("provider.credential.set", self._provider_credential_set)
+        self.register("provider.credential.delete", self._provider_credential_delete)
         self.register("task.list", self._task_list)
         self.register("task.get", self._task_get)
         self.register("task.cancel", self._task_cancel)
@@ -164,6 +168,33 @@ class Dispatcher:
         limit = self._optional_int(params, "limit", 50, minimum=1, maximum=200)
         return {"conversations": await self._backend.conversations(limit=limit)}
 
+    async def _conversations_create(self, params: dict[str, Any]) -> dict[str, Any]:
+        supplied_title = params.get("title")
+        if supplied_title is None:
+            title = "New conversation"
+        elif not isinstance(supplied_title, str) or not supplied_title.strip():
+            raise InvalidParams("title must be a non-empty string")
+        else:
+            title = supplied_title.strip()
+        if len(title) > 160:
+            raise InvalidParams("title must be at most 160 characters")
+        conversation = await self._backend.create_conversation(title)
+        return {"conversation_id": conversation["id"], "conversation": conversation}
+
+    async def _conversations_rename(self, params: dict[str, Any]) -> dict[str, Any]:
+        conversation_id = self._require_str(params, "conversation_id")
+        title = self._require_str(params, "title")
+        if len(title.strip()) > 160:
+            raise InvalidParams("title must be at most 160 characters")
+        renamed = await self._backend.rename_conversation(conversation_id, title)
+        if not renamed:
+            raise InvalidParams("unknown conversation")
+        return {
+            "conversation_id": conversation_id,
+            "title": title.strip(),
+            "renamed": True,
+        }
+
     async def _conversations_delete(self, params: dict[str, Any]) -> dict[str, Any]:
         conversation_id = self._require_str(params, "conversation_id")
         deleted = await self._backend.delete_conversation(conversation_id)
@@ -184,6 +215,17 @@ class Dispatcher:
 
     async def _provider_status(self, params: dict[str, Any]) -> dict[str, Any]:
         return await self._backend.provider_status()
+
+    async def _provider_credential_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        secret = params.get("secret")
+        if not isinstance(secret, str) or not secret.strip():
+            raise InvalidParams("secret must be a non-empty string")
+        if len(secret) > 16_384:
+            raise InvalidParams("secret is too long")
+        return await self._backend.provider_credential_set(secret)
+
+    async def _provider_credential_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        return await self._backend.provider_credential_delete()
 
     async def _task_list(self, params: dict[str, Any]) -> dict[str, Any]:
         limit = self._optional_int(params, "limit", 50, minimum=1, maximum=200)
