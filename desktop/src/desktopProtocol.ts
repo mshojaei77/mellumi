@@ -19,6 +19,8 @@ export interface ProviderStatus {
   default_model?: string;
   provider?: string;
   model?: string;
+  base_url?: string | null;
+  max_usd?: number;
   api_key_env?: string | null;
   has_api_key?: boolean;
   agent_runtime_available?: boolean;

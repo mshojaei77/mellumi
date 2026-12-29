@@ -12,8 +12,9 @@ from collections.abc import Callable, MutableMapping
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-from reactmcp.core.config import load_config
+from reactmcp.core.config import ModelProvider, ModelSettings, ReActMCPConfig, load_config
 from reactmcp.desktop.credentials import CredentialStoreUnavailable, CredentialVault
 from reactmcp.desktop.protocol import BACKEND_VERSION, event
 from reactmcp.personal import (
@@ -24,11 +25,13 @@ from reactmcp.personal import (
     TaskEngine,
     TaskStore,
 )
-from reactmcp.personal.assistant import AgentTurnError
+from reactmcp.personal.assistant import AgentTurnError, apply_provider_profile
 from reactmcp.personal.sessions import TurnRunner
 from reactmcp.personal.storage import default_db_path
 
 Emitter = Callable[[object], None]
+_PROVIDER_NAMES = frozenset({"compatible", "openai", "openrouter", "ollama", "vllm"})
+_DEFAULT_RUN_BUDGET_USD = 0.25
 
 
 class Backend:
@@ -53,13 +56,14 @@ class Backend:
         self.db_path = Path(db_path or os.environ.get("REACTOR_DB_PATH") or default_db_path())
         self._emit = emit
         self._env = env
+        self._runtime_env: MutableMapping[str, str] = env if env is not None else os.environ
         self._load_env_file = load_env_file
         self._credential_vault = CredentialVault()
         self._credential_store_available = False
         self._vault_env_names: set[str] = set()
         self._credential_original_env: dict[str, str | None] = {}
-        self._load_os_credentials()
         self._executions: dict[str, asyncio.Task[Any]] = {}
+        self._configuration_lock = asyncio.Lock()
         self._shutting_down = False
         self._stores_closed = False
         self._runner_closed = False
@@ -67,6 +71,23 @@ class Backend:
         self.store = PersonalStore(self.db_path)
         self.store.interrupt_in_progress_turns()
         preferences = self.store.get_app_settings()
+        stored_profile = preferences.get("provider_profile")
+        self._provider_profile = (
+            self._validate_provider_profile(
+                stored_profile.get("provider"),
+                stored_profile.get("model"),
+                stored_profile.get("base_url"),
+                stored_profile.get("max_usd", _DEFAULT_RUN_BUDGET_USD),
+            )
+            if isinstance(stored_profile, dict)
+            else None
+        )
+        configured_limit = self._configured_budget_ceiling()
+        self._provider_budget_usd = (
+            min(self._provider_profile["max_usd"], configured_limit)
+            if self._provider_profile is not None
+            else configured_limit
+        )
         self._history_limit = self._bounded_setting(
             preferences.get("history_limit"), default=8, minimum=1, maximum=100
         )
@@ -80,8 +101,10 @@ class Backend:
             runner
             or AgentTurnRunner(
                 self.config_path,
-                env=self._env,
+                max_usd=self._provider_budget_usd,
+                env=self._runtime_env,
                 load_env_file=self._load_env_file,
+                provider_profile=self._provider_profile,
             ),
             history_limit=self._history_limit,
             memory_limit=self._memory_limit,
@@ -92,6 +115,7 @@ class Backend:
             max_concurrency=1,
         )
         self._task_engine_started = False
+        self._load_os_credentials()
 
     @property
     def task_engine_active(self) -> bool:
@@ -117,7 +141,8 @@ class Backend:
         if not callable(run):
             raise RuntimeError("the configured agent runner cannot execute background tasks")
 
-        run_task = asyncio.create_task(run(str(task["prompt"]), [], ""))
+        async with self._configuration_lock:
+            run_task = asyncio.create_task(run(str(task["prompt"]), [], ""))
         cancel_waiter = asyncio.create_task(token.wait())
         try:
             done, _ = await asyncio.wait(
@@ -285,9 +310,12 @@ class Backend:
         execution_id: str,
     ) -> dict[str, Any]:
         task = asyncio.current_task()
-        if not task or execution_id in self._executions:
-            raise ValueError("Execution ID already active")
-        self._executions[execution_id] = task
+        if not task:
+            raise RuntimeError("chat execution has no owning task")
+        async with self._configuration_lock:
+            if execution_id in self._executions:
+                raise ValueError("Execution ID already active")
+            self._executions[execution_id] = task
         self._emit_event(
             "chat.activity",
             {"execution_id": execution_id, "phase": "preparing", "label": "Preparing your answer"},
@@ -443,16 +471,118 @@ class Backend:
 
     # ------------------------------------------------------------------
     def _load_config(self) -> Any | None:
-        if not self.config_path:
-            return None
-        path = Path(self.config_path)
-        if not path.exists():
-            return None
-        return load_config(
-            self.config_path,
-            env=self._env,
-            load_env_file=self._load_env_file,
-        )
+        config: ReActMCPConfig | None = None
+        if self.config_path:
+            path = Path(self.config_path)
+            if path.exists():
+                config = load_config(
+                    self.config_path,
+                    env=self._runtime_env,
+                    load_env_file=self._load_env_file,
+                )
+        if self._provider_profile is not None:
+            return apply_provider_profile(config, self._provider_profile)
+        return config
+
+    def _configured_budget_ceiling(self) -> float:
+        try:
+            config = self._load_config()
+        except Exception:
+            return _DEFAULT_RUN_BUDGET_USD
+        if config is None:
+            return _DEFAULT_RUN_BUDGET_USD
+        return min(_DEFAULT_RUN_BUDGET_USD, config.execution.max_usd)
+
+    @staticmethod
+    def _validate_provider_profile(
+        provider: Any, model: Any, base_url: Any, max_usd: Any
+    ) -> dict[str, Any]:
+        if not isinstance(provider, str) or provider not in _PROVIDER_NAMES:
+            raise ValueError("provider must be compatible, openai, openrouter, ollama, or vllm")
+        if (
+            not isinstance(model, str)
+            or not model.strip()
+            or len(model.strip()) > 256
+            or any(character.isspace() or ord(character) < 0x20 for character in model)
+        ):
+            raise ValueError("model must be a non-empty string of at most 256 characters")
+        if base_url is not None:
+            if not isinstance(base_url, str) or not base_url.strip() or len(base_url) > 2048:
+                raise ValueError("base_url must be a valid absolute HTTP(S) URL")
+            base_url = base_url.strip().rstrip("/")
+            if any(character.isspace() or ord(character) < 0x20 for character in base_url):
+                raise ValueError("base_url must not contain whitespace or control characters")
+            parsed = urlsplit(base_url)
+            if parsed.query or parsed.fragment:
+                raise ValueError("base_url must not contain a query or fragment")
+            try:
+                ModelSettings(
+                    provider=ModelProvider.CUSTOM,
+                    model=model.strip(),
+                    base_url=base_url,
+                )
+            except ValueError as exc:
+                raise ValueError("base_url must be a valid absolute HTTP(S) URL") from exc
+            hostname = (parsed.hostname or "").lower()
+            local_host = hostname in {"localhost", "127.0.0.1", "::1"} or hostname.startswith(
+                "127."
+            )
+            if parsed.scheme == "http" and not local_host:
+                raise ValueError("remote provider endpoints must use HTTPS")
+        if provider == "compatible" and base_url is None:
+            raise ValueError("base_url is required for a compatible provider")
+        if (
+            not isinstance(max_usd, (int, float))
+            or isinstance(max_usd, bool)
+            or not 0 < max_usd <= _DEFAULT_RUN_BUDGET_USD
+        ):
+            raise ValueError("max_usd must be greater than 0 and at most 0.25")
+        return {
+            "provider": provider,
+            "model": model.strip(),
+            "base_url": base_url,
+            "max_usd": float(max_usd),
+        }
+
+    async def provider_configure(
+        self,
+        *,
+        provider: str,
+        model: str,
+        base_url: str | None,
+        max_usd: float,
+    ) -> dict[str, Any]:
+        profile = self._validate_provider_profile(provider, model, base_url, max_usd)
+        async with self._configuration_lock:
+            if self._executions or self.tasks.list_tasks(state="running", limit=1):
+                raise ValueError("provider settings cannot change while an execution is active")
+            budget_ceiling = self._configured_budget_ceiling()
+            if profile["max_usd"] > budget_ceiling:
+                raise ValueError(
+                    f"max_usd cannot exceed the configured per-run limit of {budget_ceiling:g}"
+                )
+
+            # Validate the resulting runtime config before making the new profile durable.
+            apply_provider_profile(self._load_config(), profile)
+            runner = self.chat._runner
+            reconfigure = getattr(runner, "configure_provider_profile", None)
+            previous_profile = self._provider_profile
+            previous_budget = self._provider_budget_usd
+            runtime_updated = False
+            try:
+                if callable(reconfigure):
+                    await reconfigure(profile, max_usd=profile["max_usd"])
+                    runtime_updated = True
+                self.store.update_app_settings({"provider_profile": profile})
+            except Exception:
+                if runtime_updated and callable(reconfigure):
+                    with suppress(Exception):
+                        await reconfigure(previous_profile, max_usd=previous_budget)
+                raise
+            self._provider_profile = profile
+            self._provider_budget_usd = profile["max_usd"]
+            self._load_os_credentials()
+        return await self.provider_status()
 
     async def provider_list(self) -> dict[str, Any]:
         config = self._load_config()
@@ -482,6 +612,7 @@ class Backend:
                 "reason": "no configuration file",
                 "streaming": False,
                 "credential_store_available": self._credential_store_available,
+                "max_usd": self._provider_budget_usd,
             }
         model = config.models.get(config.default_model)
         if model is None:
@@ -490,14 +621,20 @@ class Backend:
                 "reason": "default model missing",
                 "streaming": False,
                 "credential_store_available": self._credential_store_available,
+                "max_usd": self._provider_budget_usd,
             }
         env_name = model.resolved_api_key_env
-        env = os.environ if self._env is None else self._env
-        has_key = bool(env_name and env.get(env_name))
+        has_key = bool(env_name and self._runtime_env.get(env_name))
         return {
             "configured": True,
             "default_model": config.default_model,
-            "provider": model.provider.value,
+            "provider": (
+                self._provider_profile["provider"]
+                if self._provider_profile is not None
+                else "compatible"
+                if model.provider is ModelProvider.CUSTOM
+                else model.provider.value
+            ),
             "model": model.model,
             "api_key_env": env_name,
             "has_api_key": has_key,
@@ -506,6 +643,7 @@ class Backend:
             "streaming": self.streaming and model.capabilities.streaming,
             "credential_store_available": self._credential_store_available,
             "credential_in_vault": bool(env_name and env_name in self._vault_env_names),
+            "max_usd": self._provider_budget_usd,
         }
 
     def _default_provider_key_env(self) -> str:

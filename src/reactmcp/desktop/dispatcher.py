@@ -57,6 +57,7 @@ class Dispatcher:
         self.register("settings.update", self._settings_update)
         self.register("provider.list", self._provider_list)
         self.register("provider.status", self._provider_status)
+        self.register("provider.configure", self._provider_configure)
         self.register("provider.credential.set", self._provider_credential_set)
         self.register("provider.credential.delete", self._provider_credential_delete)
         self.register("task.list", self._task_list)
@@ -224,6 +225,22 @@ class Dispatcher:
 
     async def _provider_status(self, params: dict[str, Any]) -> dict[str, Any]:
         return await self._backend.provider_status()
+
+    async def _provider_configure(self, params: dict[str, Any]) -> dict[str, Any]:
+        provider = self._require_str(params, "provider").strip()
+        model = self._require_str(params, "model").strip()
+        base_url = params.get("base_url")
+        if base_url is not None and not isinstance(base_url, str):
+            raise InvalidParams("base_url must be a string or null")
+        max_usd = params.get("max_usd")
+        if not isinstance(max_usd, (int, float)) or isinstance(max_usd, bool):
+            raise InvalidParams("max_usd must be a number")
+        return await self._backend.provider_configure(
+            provider=provider,
+            model=model,
+            base_url=base_url,
+            max_usd=max_usd,
+        )
 
     async def _provider_credential_set(self, params: dict[str, Any]) -> dict[str, Any]:
         secret = params.get("secret")

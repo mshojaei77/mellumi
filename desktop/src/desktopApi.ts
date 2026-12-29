@@ -37,6 +37,13 @@ export interface DesktopSettings {
   memory_limit: number;
 }
 
+export interface ProviderProfileInput {
+  provider: "compatible" | "openai" | "openrouter" | "ollama" | "vllm";
+  model: string;
+  base_url: string | null;
+  max_usd: number;
+}
+
 export interface DesktopTask {
   id: string;
   prompt: string;
@@ -160,8 +167,7 @@ export async function checkBackend(): Promise<{ taskEngineActive: boolean }> {
   return { taskEngineActive: runtime.task_engine };
 }
 
-export async function getProviderStatus(): Promise<ProviderStatus> {
-  const value = record(await rpc<unknown>("provider.status"), "provider status");
+function parseProviderStatus(value: Record<string, unknown>): ProviderStatus {
   if (typeof value.configured !== "boolean") {
     throw new Error("The backend returned an invalid provider status.");
   }
@@ -173,6 +179,23 @@ export async function getProviderStatus(): Promise<ProviderStatus> {
     }
     if (typeof fieldValue === "string") status[field] = fieldValue;
   }
+  if (
+    value.base_url !== undefined &&
+    value.base_url !== null &&
+    typeof value.base_url !== "string"
+  ) {
+    throw new Error("The backend returned an invalid provider status.");
+  }
+  if (value.base_url === null || typeof value.base_url === "string") {
+    status.base_url = value.base_url;
+  }
+  if (
+    value.max_usd !== undefined &&
+    (typeof value.max_usd !== "number" || !Number.isFinite(value.max_usd))
+  ) {
+    throw new Error("The backend returned an invalid provider status.");
+  }
+  if (typeof value.max_usd === "number") status.max_usd = value.max_usd;
   if (
     value.api_key_env !== undefined &&
     value.api_key_env !== null &&
@@ -209,6 +232,20 @@ export async function getProviderStatus(): Promise<ProviderStatus> {
     if (typeof fieldValue === "boolean") status[field] = fieldValue;
   }
   return status;
+}
+
+export async function getProviderStatus(): Promise<ProviderStatus> {
+  return parseProviderStatus(record(await rpc<unknown>("provider.status"), "provider status"));
+}
+
+export async function configureProvider(
+  profile: ProviderProfileInput,
+): Promise<ProviderStatus> {
+  const value = record(
+    await rpc<unknown>("provider.configure", { ...profile }),
+    "provider configuration",
+  );
+  return parseProviderStatus(value);
 }
 
 export async function saveProviderCredential(secret: string): Promise<void> {

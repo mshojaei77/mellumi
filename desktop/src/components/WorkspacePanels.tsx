@@ -5,8 +5,10 @@ import type {
   DesktopTaskEvent,
   IntegrationCatalogItem,
   IntegrationConnection,
+  ProviderProfileInput,
 } from "../desktopApi";
 import type { ProviderStatus } from "../desktopProtocol";
+import ProviderSettingsCard from "./ProviderSettingsCard";
 import {
   buildTaskSchedule,
   localDateTimeValue,
@@ -596,6 +598,7 @@ interface SettingsWorkspaceProps {
   saving: boolean;
   credentialSaving: boolean;
   onSave: (historyLimit: number, memoryLimit: number) => void;
+  onSaveProvider: (profile: ProviderProfileInput) => Promise<boolean>;
   onSaveCredential: (secret: string) => Promise<boolean>;
   onDeleteCredential: () => Promise<boolean>;
   onRefreshProvider: () => void;
@@ -604,8 +607,6 @@ interface SettingsWorkspaceProps {
 export function SettingsWorkspace(props: SettingsWorkspaceProps) {
   const [historyLimit, setHistoryLimit] = createSignal("8");
   const [memoryLimit, setMemoryLimit] = createSignal("5");
-  const [credentialDraft, setCredentialDraft] = createSignal("");
-  const [credentialFeedback, setCredentialFeedback] = createSignal("");
 
   createEffect(() => {
     const settings = props.settings;
@@ -630,39 +631,6 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
     }
   }
 
-  async function submitCredential(event: SubmitEvent): Promise<void> {
-    event.preventDefault();
-    const secret = credentialDraft();
-    if (!secret.trim() || props.credentialSaving) return;
-    setCredentialDraft("");
-    setCredentialFeedback("");
-    const saved = await props.onSaveCredential(secret);
-    setCredentialFeedback(saved ? "Credential stored in the operating-system vault." : "");
-  }
-
-  async function removeCredential(): Promise<void> {
-    setCredentialFeedback("");
-    const removed = await props.onDeleteCredential();
-    setCredentialFeedback(
-      removed
-        ? "Credential removed from the operating-system vault."
-        : "No credential was removed. It may be supplied by the process environment.",
-    );
-  }
-
-  const providerSummary = () => {
-    const status = props.provider;
-    if (!status) return "Provider status has not been loaded.";
-    if (!status.configured) return "No provider configuration was found.";
-    if (status.agent_runtime_available === false) return "The agent runtime is unavailable.";
-    if (status.api_key_env && !status.has_api_key) {
-      return status.credential_store_available
-        ? `Credential missing (${status.api_key_env}).`
-        : `Credential missing (${status.api_key_env}); OS credential store unavailable.`;
-    }
-    return `Ready · ${status.provider ?? "provider"} · ${status.model ?? status.default_model ?? "configured model"}`;
-  };
-
   return (
     <section class="panel-workspace" aria-labelledby="settings-title">
       <header class="panel-heading">
@@ -672,82 +640,16 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
         </div>
       </header>
 
-      <section class="settings-card" aria-labelledby="provider-settings-title">
-        <div class="settings-card-heading">
-          <div>
-            <h3 id="provider-settings-title">Model provider</h3>
-            <p>{providerSummary()}</p>
-          </div>
-          <button type="button" onClick={props.onRefreshProvider}>
-            Check status
-          </button>
-        </div>
-        <Show when={props.settings?.config_path}>
-          <p class="settings-path">
-            Configuration file <code dir="ltr">{props.settings?.config_path}</code>
-          </p>
-        </Show>
-        <Show
-          when={
-            props.provider?.configured &&
-            props.provider.api_key_env &&
-            props.provider.credential_store_available
-          }
-          fallback={
-            <p class="settings-hint">
-              {props.provider?.configured && !props.provider.api_key_env
-                ? "This model does not require an API credential."
-                : props.provider?.configured
-                  ? "Secure credential storage is unavailable. ReActor will not fall back to a plain-text settings file."
-                  : "Configure a default model profile first. ReActor will not save credentials without a configured provider reference."}
-            </p>
-          }
-        >
-          <form class="credential-form" onSubmit={(event) => void submitCredential(event)}>
-            <label for="provider-credential">
-              Provider credential <span>({props.provider?.api_key_env})</span>
-            </label>
-            <div class="credential-controls">
-              <input
-                id="provider-credential"
-                type="password"
-                autocomplete="new-password"
-                maxlength="16384"
-                value={credentialDraft()}
-                onInput={(event) => setCredentialDraft(event.currentTarget.value)}
-                disabled={props.credentialSaving}
-                aria-describedby="credential-storage-note"
-              />
-              <button
-                class="conversation-action-primary"
-                type="submit"
-                disabled={!credentialDraft().trim() || props.credentialSaving}
-              >
-                {props.credentialSaving ? "Saving…" : "Store credential"}
-              </button>
-            </div>
-            <p id="credential-storage-note" class="settings-hint">
-              Stored in the operating-system credential vault. The value is not returned to the
-              UI or written to ReActor’s config or database.
-            </p>
-          </form>
-          <Show when={props.provider?.credential_in_vault}>
-            <button
-              class="credential-remove"
-              type="button"
-              onClick={() => void removeCredential()}
-              disabled={props.credentialSaving}
-            >
-              Remove stored credential
-            </button>
-          </Show>
-          <Show when={credentialFeedback()}>
-            <p class="credential-feedback" role="status">
-              {credentialFeedback()}
-            </p>
-          </Show>
-        </Show>
-      </section>
+      <ProviderSettingsCard
+        settings={props.settings}
+        provider={props.provider}
+        saving={props.saving}
+        credentialSaving={props.credentialSaving}
+        onSaveProvider={props.onSaveProvider}
+        onSaveCredential={props.onSaveCredential}
+        onDeleteCredential={props.onDeleteCredential}
+        onRefreshProvider={props.onRefreshProvider}
+      />
 
       <section class="settings-card" aria-labelledby="conversation-settings-title">
         <div class="settings-card-heading">

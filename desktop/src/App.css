@@ -1103,6 +1103,31 @@ textarea:focus-visible,
   font: inherit;
 }
 
+.settings-form select {
+  min-width: 120px;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid #d5d4ce;
+  border-radius: 4px;
+  color: var(--ink);
+  background: #fffefa;
+  font: inherit;
+}
+
+.provider-profile-form label {
+  flex: 1 1 130px;
+}
+
+.provider-profile-form input,
+.provider-profile-form select {
+  width: 100%;
+  min-width: 0;
+}
+
+.provider-profile-form .provider-endpoint-field {
+  flex: 2 1 250px;
+}
+
 .settings-form > button {
   min-height: 34px;
   padding: 6px 11px;

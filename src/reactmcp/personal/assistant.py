@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import importlib.util
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from langchain_core.outputs import ChatGenerationChunk, GenerationChunk
 
+from reactmcp.core.config import (
+    DEFAULT_CONFIG_FILENAMES,
+    ModelProvider,
+    ModelSettings,
+    ReActMCPConfig,
+)
 from reactmcp.personal.sessions import TurnRunner
 
 
@@ -95,6 +102,46 @@ def _public_text(token: str, chunk: Any) -> str:
     return "".join(pieces)
 
 
+def apply_provider_profile(
+    config: ReActMCPConfig | None, profile: Mapping[str, Any]
+) -> ReActMCPConfig:
+    provider_name = str(profile["provider"])
+    provider = (
+        ModelProvider.CUSTOM if provider_name == "compatible" else ModelProvider(provider_name)
+    )
+    key_env = (
+        "AI_API_KEY"
+        if provider in {ModelProvider.CUSTOM, ModelProvider.OPENAI, ModelProvider.OPENROUTER}
+        else None
+    )
+    if config is None:
+        configured = ReActMCPConfig(
+            models={
+                "default": ModelSettings(
+                    provider=provider,
+                    model=str(profile["model"]),
+                    base_url=profile.get("base_url"),
+                    api_key_env=key_env,
+                )
+            }
+        )
+        return configured
+    configured = config.model_copy(deep=True)
+    previous_model = configured.models[configured.default_model]
+    model_data = previous_model.model_dump()
+    model_data.update(
+        {
+            "provider": provider,
+            "model": str(profile["model"]),
+            "base_url": profile.get("base_url"),
+            "api_key_env": key_env,
+        }
+    )
+    model_settings = ModelSettings.model_validate(model_data)
+    configured.models[configured.default_model] = model_settings
+    return configured
+
+
 class AgentTurnRunner(TurnRunner):
     """Run each turn through the existing LangGraph/ReAct runtime.
 
@@ -109,8 +156,9 @@ class AgentTurnRunner(TurnRunner):
         *,
         profile: str | None = None,
         max_usd: float | None = None,
-        env: dict[str, str] | None = None,
+        env: Mapping[str, str] | None = None,
         load_env_file: bool = True,
+        provider_profile: Mapping[str, Any] | None = None,
     ) -> None:
         self._config_path = config_path
         self._profile = profile
@@ -119,6 +167,7 @@ class AgentTurnRunner(TurnRunner):
         self._load_env_file = load_env_file
         self._config: Any | None = None
         self._runtime: Any | None = None
+        self._provider_profile = dict(provider_profile) if provider_profile is not None else None
 
     @property
     def supports_streaming(self) -> bool:
@@ -132,13 +181,45 @@ class AgentTurnRunner(TurnRunner):
             from reactmcp.agents.runtime import AgentRuntime
             from reactmcp.core.config import load_config
 
-            self._config = load_config(
-                self._config_path,
-                env=self._env,
-                load_env_file=self._load_env_file,
+            config: ReActMCPConfig | None
+            config_path = self._config_path
+            config_is_missing = (
+                not Path(config_path).is_file()
+                if config_path is not None
+                else not any(
+                    Path.cwd().joinpath(name).is_file() for name in DEFAULT_CONFIG_FILENAMES
+                )
             )
+            config = (
+                None
+                if config_is_missing and self._provider_profile is not None
+                else load_config(
+                    config_path,
+                    env=self._env,
+                    load_env_file=self._load_env_file,
+                )
+            )
+            if self._provider_profile is not None:
+                config = apply_provider_profile(config, self._provider_profile)
+            if config is None:
+                raise RuntimeError("model configuration is not available")
+            self._config = config
             self._runtime = AgentRuntime(self._config, env=self._env)
         return self._runtime
+
+    async def configure_provider_profile(
+        self, profile: Mapping[str, Any] | None, *, max_usd: float
+    ) -> None:
+        """Replace the idle app runtime's provider configuration."""
+        runtime = self._runtime
+        if runtime is not None:
+            close = getattr(runtime, "aclose", None)
+            if callable(close):
+                await close()
+        self._runtime = None
+        self._config = None
+        self._provider_profile = dict(profile) if profile is not None else None
+        self._max_usd = max_usd
 
     async def run(
         self,

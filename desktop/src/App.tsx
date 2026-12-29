@@ -4,6 +4,7 @@ import {
   cancelChat,
   cancelTask,
   checkBackend,
+  configureProvider,
   createConversation,
   createTask,
   deleteProviderCredential,
@@ -32,6 +33,7 @@ import {
   type DesktopTaskEvent,
   type IntegrationCatalogItem,
   type IntegrationConnection,
+  type ProviderProfileInput,
 } from "./desktopApi";
 import type { TaskSchedule } from "./taskSchedule";
 import {
@@ -518,8 +520,27 @@ function App() {
     }
   }
 
+  async function saveProviderProfile(profile: ProviderProfileInput): Promise<boolean> {
+    if (settingsSaving() || credentialSaving()) return false;
+    setSettingsSaving(true);
+    setError("");
+    try {
+      const saved = await configureProvider(profile);
+      if (!disposed) {
+        setProviderStatus(saved);
+        recordActivity(`Model settings saved · ${saved.provider ?? profile.provider}`);
+      }
+      return true;
+    } catch (failure) {
+      if (!disposed) setError(`Could not save model settings: ${errorText(failure)}`);
+      return false;
+    } finally {
+      if (!disposed) setSettingsSaving(false);
+    }
+  }
+
   async function saveProviderSecret(secret: string): Promise<boolean> {
-    if (credentialSaving()) return false;
+    if (credentialSaving() || settingsSaving()) return false;
     setCredentialSaving(true);
     setError("");
     try {
@@ -547,7 +568,7 @@ function App() {
   }
 
   async function removeProviderSecret(): Promise<boolean> {
-    if (credentialSaving()) return false;
+    if (credentialSaving() || settingsSaving()) return false;
     setCredentialSaving(true);
     setError("");
     try {
@@ -1214,6 +1235,7 @@ function App() {
             onSave={(historyLimit, memoryLimit) =>
               void saveSettings(historyLimit, memoryLimit)
             }
+            onSaveProvider={saveProviderProfile}
             onSaveCredential={saveProviderSecret}
             onDeleteCredential={removeProviderSecret}
             onRefreshProvider={() => void refreshProviderStatus()}

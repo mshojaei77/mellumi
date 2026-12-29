@@ -22,6 +22,7 @@ from reactmcp.desktop.protocol import (
     fail,
     parse_request,
 )
+from reactmcp.personal import AgentTurnRunner
 from tests.helpers import write_config
 
 SOURCE_ROOT = str(Path(__file__).resolve().parents[1] / "src")
@@ -975,6 +976,265 @@ async def test_provider_readiness_reports_missing_credentials_and_stream_capabil
     try:
         assert backend.streaming is False
         assert (await backend.provider_status())["streaming"] is False
+    finally:
+        backend.shutdown()
+
+
+async def test_default_desktop_budget_never_raises_a_lower_yaml_limit(tmp_path: Path) -> None:
+    config_path = write_config(tmp_path, {"execution": {"max_usd": 0.05}})
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=str(config_path),
+        env={},
+        load_env_file=False,
+    )
+    try:
+        status = await backend.provider_status()
+        assert status["max_usd"] == 0.05
+        runner = backend.chat._runner
+        assert isinstance(runner, AgentTurnRunner)
+        assert runner._max_usd == 0.05
+
+        rejected = await call_raw(
+            Dispatcher(backend),
+            "provider.configure",
+            {
+                "provider": "compatible",
+                "model": "workspace-model",
+                "base_url": "https://models.example.test/v1",
+                "max_usd": 0.1,
+            },
+        )
+        assert rejected.error is not None
+        assert rejected.error.code == "INVALID_PARAMS"
+        assert backend.store.get_app_settings().get("provider_profile") is None
+    finally:
+        backend.shutdown()
+
+
+async def test_provider_profile_is_saved_and_reconfigures_the_agent_runner(
+    tmp_path: Path,
+) -> None:
+    config_path = write_config(
+        tmp_path,
+        {"models": {"default": {"capabilities": {"streaming": False}}}},
+    )
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=str(config_path),
+        env={},
+        load_env_file=False,
+    )
+    dispatcher = Dispatcher(backend)
+    try:
+        configured = await call(
+            dispatcher,
+            "provider.configure",
+            {
+                "provider": "compatible",
+                "model": "workspace-model",
+                "base_url": "https://models.example.test/v1",
+                "max_usd": 0.1,
+            },
+        )
+        assert configured["provider"] == "compatible"
+        assert configured["model"] == "workspace-model"
+        assert configured["base_url"] == "https://models.example.test/v1"
+        assert configured["api_key_env"] == "AI_API_KEY"
+        assert configured["max_usd"] == 0.1
+
+        runner = backend.chat._runner
+        assert isinstance(runner, AgentTurnRunner)
+        runtime = runner._ensure_runtime()
+        model = runtime.config.models[runtime.config.default_model]
+        assert model.provider.value == "custom"
+        assert model.model == "workspace-model"
+        assert model.resolved_base_url == "https://models.example.test/v1"
+        assert model.resolved_api_key_env == "AI_API_KEY"
+        assert model.capabilities.streaming is False
+        assert runner._max_usd == 0.1
+        assert backend.store.get_app_settings()["provider_profile"] == {
+            "provider": "compatible",
+            "model": "workspace-model",
+            "base_url": "https://models.example.test/v1",
+            "max_usd": 0.1,
+        }
+    finally:
+        backend.shutdown()
+
+    write_config(tmp_path, {"execution": {"max_usd": 0.05}})
+    restarted = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=str(config_path),
+        env={},
+        load_env_file=False,
+    )
+    try:
+        status = await restarted.provider_status()
+        assert status["provider"] == "compatible"
+        assert status["model"] == "workspace-model"
+        assert status["base_url"] == "https://models.example.test/v1"
+        assert status["max_usd"] == 0.05
+        runner = restarted.chat._runner
+        assert isinstance(runner, AgentTurnRunner)
+        model = runner._ensure_runtime().config.models["default"]
+        assert model.model == "workspace-model"
+        assert runner._max_usd == 0.05
+    finally:
+        restarted.shutdown()
+
+
+async def test_provider_profile_rejects_insecure_remote_urls_and_active_chat_updates(
+    tmp_path: Path,
+) -> None:
+    runner = FakeRunner(delay=0.05)
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=None,
+        runner=runner,
+    )
+    dispatcher = Dispatcher(backend)
+    try:
+        insecure = await call_raw(
+            dispatcher,
+            "provider.configure",
+            {
+                "provider": "compatible",
+                "model": "workspace-model",
+                "base_url": "http://models.example.test/v1",
+                "max_usd": 0.1,
+            },
+        )
+        assert insecure.error is not None
+        assert insecure.error.code == "INVALID_PARAMS"
+        assert backend.store.get_app_settings().get("provider_profile") is None
+
+        chat = asyncio.create_task(
+            call(dispatcher, "chat.send", {"text": "wait for the answer"}, "active-chat")
+        )
+        for _ in range(100):
+            if runner.calls:
+                break
+            await asyncio.sleep(0.001)
+        assert runner.calls == ["wait for the answer"]
+        while_active = await call_raw(
+            dispatcher,
+            "provider.configure",
+            {
+                "provider": "compatible",
+                "model": "workspace-model",
+                "base_url": "https://models.example.test/v1",
+                "max_usd": 0.1,
+            },
+        )
+        assert while_active.error is not None
+        assert while_active.error.code == "INVALID_PARAMS"
+        assert backend.store.get_app_settings().get("provider_profile") is None
+        await chat
+    finally:
+        backend.shutdown()
+
+
+async def test_provider_profile_rejects_embedded_endpoint_credentials(tmp_path: Path) -> None:
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=None,
+        runner=FakeRunner(),
+    )
+    dispatcher = Dispatcher(backend)
+    try:
+        rejected = await call_raw(
+            dispatcher,
+            "provider.configure",
+            {
+                "provider": "compatible",
+                "model": "workspace-model",
+                "base_url": "https://user:password@models.example.test/v1",
+                "max_usd": 0.1,
+            },
+        )
+        assert rejected.error is not None
+        assert rejected.error.code == "INVALID_PARAMS"
+        assert backend.store.get_app_settings().get("provider_profile") is None
+    finally:
+        backend.shutdown()
+
+
+async def test_provider_profile_can_initialize_without_a_yaml_config(tmp_path: Path) -> None:
+    config_path = tmp_path / "first-run" / "reactor.yaml"
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=str(config_path),
+        env={},
+        load_env_file=False,
+    )
+    dispatcher = Dispatcher(backend)
+    try:
+        status = await call(
+            dispatcher,
+            "provider.configure",
+            {
+                "provider": "openrouter",
+                "model": "deepseek/deepseek-v4.1-flash-1214",
+                "base_url": None,
+                "max_usd": 0.25,
+            },
+        )
+        assert status["configured"] is True
+        assert status["provider"] == "openrouter"
+        assert status["api_key_env"] == "AI_API_KEY"
+        assert status["base_url"] == "https://openrouter.ai/api/v1"
+        assert not config_path.exists()
+
+        runner = backend.chat._runner
+        assert isinstance(runner, AgentTurnRunner)
+        model = runner._ensure_runtime().config.models["default"]
+        assert model.provider.value == "openrouter"
+        assert model.model == "deepseek/deepseek-v4.1-flash-1214"
+        assert model.resolved_base_url == "https://openrouter.ai/api/v1"
+    finally:
+        backend.shutdown()
+
+
+async def test_profile_change_hydrates_the_new_credential_reference_from_the_vault(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored = {"ReActor Desktop:AI_API_KEY": "test-only-vault-value"}
+    keyring = types.ModuleType("keyring")
+    keyring.core = types.SimpleNamespace(recommended=lambda backend: True)
+    keyring.get_keyring = lambda: object()
+    keyring.get_password = lambda service, username: stored.get(f"{service}:{username}")
+    keyring.set_password = lambda service, username, password: stored.__setitem__(
+        f"{service}:{username}", password
+    )
+    keyring.delete_password = lambda service, username: stored.pop(f"{service}:{username}")
+    monkeypatch.setitem(sys.modules, "keyring", keyring)
+
+    config_path = write_config(tmp_path)
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=str(config_path),
+        runner=FakeRunner(),
+        env={},
+        load_env_file=False,
+    )
+    dispatcher = Dispatcher(backend)
+    try:
+        assert (await backend.provider_status())["has_api_key"] is False
+        status = await call(
+            dispatcher,
+            "provider.configure",
+            {
+                "provider": "openrouter",
+                "model": "configured-model",
+                "base_url": None,
+                "max_usd": 0.1,
+            },
+        )
+        assert status["has_api_key"] is True
+        assert status["credential_in_vault"] is True
+        assert "test-only-vault-value" not in repr(backend.store.get_app_settings())
     finally:
         backend.shutdown()
 
