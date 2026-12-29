@@ -320,14 +320,14 @@ class IntegrationStore(PersonalStore):
                 f"{integration.name} is not connectable in this build: "
                 f"{integration.setup}. See the integration catalog for the blocker."
             )
-        if transport not in {"stdio", "streamable_http"}:
+        if not isinstance(transport, str) or transport not in {"stdio", "streamable_http"}:
             raise ValueError("transport must be stdio or streamable_http")
         if not isinstance(server_name, str) or not _SERVER_NAME.fullmatch(server_name):
             raise ValueError("server_name must use 1-64 letters, digits, '_' or '-'")
         if transport == "stdio" and (
             not isinstance(command, str) or not command.strip() or len(command) > 1024
         ):
-            raise ValueError("stdio connections require a command")
+            raise ValueError("stdio connections require a command of at most 1024 characters")
         if transport == "streamable_http" and (
             not isinstance(url, str) or not url.strip() or len(url) > 2048
         ):
@@ -338,6 +338,8 @@ class IntegrationStore(PersonalStore):
             for character in ("\x00", "\r", "\n")
         ):
             raise ValueError("command/url must not contain control characters")
+        if args is not None and not isinstance(args, list):
+            raise ValueError("arguments must be a list of strings")
         clean_args = list(args or [])
         if len(clean_args) > 64 or any(
             not isinstance(value, str)
@@ -377,7 +379,7 @@ class IntegrationStore(PersonalStore):
                 or parts.password
                 or any(
                     re.search(
-                        r"(?i)(?:api[_-]?key|token|password|secret|authorization)",
+                        r"(?i)(?:^|[_-])(?:api[_-]?key|key|token|password|secret|authorization|auth|credential)(?:$|[_-])",
                         key,
                     )
                     for key, _ in parse_qsl(parts.query, keep_blank_values=True)
@@ -387,9 +389,13 @@ class IntegrationStore(PersonalStore):
             if credential_env:
                 raise ValueError("HTTP credentials must use headers_env")
         if display_name is not None and (
-            not isinstance(display_name, str) or not display_name.strip() or len(display_name) > 128
+            not isinstance(display_name, str)
+            or not display_name.strip()
+            or len(display_name) > 128
+            or any(character in display_name for character in ("\x00", "\r", "\n"))
         ):
             raise ValueError("display_name must be a non-empty string of at most 128 characters")
+        display_name = display_name.strip() if display_name is not None else integration.name
 
         # Executable custom/third-party servers are never trusted implicitly.
         if integration.install == "mcp" and not trusted:
@@ -419,7 +425,7 @@ class IntegrationStore(PersonalStore):
                 (
                     connection_id,
                     integration_id,
-                    display_name or integration.name,
+                    display_name,
                     1 if enabled else 0,
                     server_name,
                     transport,

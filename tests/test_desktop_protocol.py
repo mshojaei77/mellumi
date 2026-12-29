@@ -738,6 +738,19 @@ async def test_unknown_method_and_invalid_params(tmp_path: Path) -> None:
         bad_setting = await call_raw(dispatcher, "settings.update", {"history_limit": 1000})
         assert bad_setting.error is not None
         assert bad_setting.error.code == "INVALID_PARAMS"
+
+        bad_transport = await call_raw(
+            dispatcher,
+            "integrations.connect",
+            {
+                "integration_id": "filesystem",
+                "server_name": "local_files",
+                "transport": [],
+                "trusted": True,
+            },
+        )
+        assert bad_transport.error is not None
+        assert bad_transport.error.code == "INVALID_PARAMS"
     finally:
         backend.shutdown()
 
@@ -785,7 +798,14 @@ if __name__ == "__main__":
 """,
         encoding="utf-8",
     )
-    backend = make_backend(tmp_path)
+    config_path = write_config(tmp_path, {})
+    runner = AgentTurnRunner(config_path=str(config_path), load_env_file=False)
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=str(config_path),
+        env={},
+        runner=runner,
+    )
     dispatcher = Dispatcher(backend)
     try:
         connected = await call(
@@ -818,10 +838,31 @@ if __name__ == "__main__":
                 "description": "Look up a test value.",
             }
         ]
+        assert await call(
+            dispatcher,
+            "integrations.set_enabled",
+            {"connection_id": connection["id"], "enabled": True},
+        ) == {"connection_id": connection["id"], "enabled": True}
+        assert await call(
+            dispatcher,
+            "integrations.set_enabled",
+            {"connection_id": connection["id"], "enabled": False},
+        ) == {"connection_id": connection["id"], "enabled": True}
+        assert await call(
+            dispatcher,
+            "integrations.set_enabled",
+            {"connection_id": connection["id"], "enabled": True},
+        ) == {"connection_id": connection["id"], "enabled": True}
+        assert await call(
+            dispatcher,
+            "integrations.disconnect",
+            {"connection_id": connection["id"]},
+        ) == {"connection_id": connection["id"], "disconnected": True}
+        assert await backend.integration_connections() == []
+        assert runner._ensure_runtime().config.enabled_servers == {}
 
         stored = await call(dispatcher, "integrations.connections", {})
-        assert stored["connections"][0]["last_health"] == "healthy"
-        assert stored["connections"][0]["last_error"] is None
+        assert stored["connections"] == []
     finally:
         await backend.aclose()
 
@@ -867,6 +908,8 @@ if __name__ == "__main__":
             display_name=None,
         )
         assert connection["enabled"] is False
+        tested = await backend.integration_test(connection["id"])
+        assert tested["healthy"] is True
 
         assert await backend.set_connection_enabled(connection["id"], True) is True
         runtime = runner._ensure_runtime()
@@ -905,6 +948,22 @@ async def test_enabled_connection_cannot_shadow_a_configured_server(
             }
         },
     )
+    script = tmp_path / "conflicting_integration_server.py"
+    script.write_text(
+        """
+from mcp.server.mcpserver import MCPServer
+
+server = MCPServer(name="runtime-test", version="1.0")
+
+@server.tool(name="lookup")
+def lookup(value: str) -> str:
+    return value
+
+if __name__ == "__main__":
+    server.run(transport="stdio")
+""",
+        encoding="utf-8",
+    )
     runner = AgentTurnRunner(config_path=str(config_path), load_env_file=False)
     backend = Backend(
         db_path=tmp_path / "reactor.db",
@@ -918,13 +977,14 @@ async def test_enabled_connection_cannot_shadow_a_configured_server(
             server_name="local_files",
             transport="stdio",
             command=sys.executable,
-            args=["-c", "pass"],
+            args=[str(script)],
             url=None,
             headers_env={},
             credential_env="",
             trusted=True,
             display_name=None,
         )
+        assert (await backend.integration_test(connection["id"]))["healthy"] is True
         with pytest.raises(ValueError, match="conflict"):
             await backend.set_connection_enabled(connection["id"], True)
         stored = backend.integrations.get_connection(connection["id"])
@@ -938,6 +998,22 @@ async def test_enabled_connection_cannot_shadow_a_configured_server(
 async def test_enabled_integration_is_restored_after_backend_restart(tmp_path: Path) -> None:
     config_path = write_config(tmp_path, {})
     db_path = tmp_path / "reactor.db"
+    script = tmp_path / "restart_integration_server.py"
+    script.write_text(
+        """
+from mcp.server.mcpserver import MCPServer
+
+server = MCPServer(name="runtime-test", version="1.0")
+
+@server.tool(name="lookup")
+def lookup(value: str) -> str:
+    return value
+
+if __name__ == "__main__":
+    server.run(transport="stdio")
+""",
+        encoding="utf-8",
+    )
     first_runner = AgentTurnRunner(config_path=str(config_path), load_env_file=False)
     first = Backend(db_path=db_path, config_path=str(config_path), env={}, runner=first_runner)
     connection = await first.integration_connect(
@@ -945,13 +1021,14 @@ async def test_enabled_integration_is_restored_after_backend_restart(tmp_path: P
         server_name="local_files",
         transport="stdio",
         command=sys.executable,
-        args=["-c", "pass"],
+        args=[str(script)],
         url=None,
         headers_env={},
         credential_env="",
         trusted=True,
         display_name=None,
     )
+    assert (await first.integration_test(connection["id"]))["healthy"] is True
     await first.set_connection_enabled(connection["id"], True)
     await first.aclose()
 
@@ -967,6 +1044,30 @@ async def test_enabled_integration_is_restored_after_backend_restart(tmp_path: P
         assert set(next_runner._ensure_runtime().config.enabled_servers) == {"local_files"}
     finally:
         await next_backend.aclose()
+
+
+async def test_connection_must_pass_explicit_test_before_enable(tmp_path: Path) -> None:
+    backend = make_backend(tmp_path)
+    connection = await backend.integration_connect(
+        integration_id="filesystem",
+        server_name="local_files",
+        transport="stdio",
+        command=sys.executable,
+        args=["-c", "pass"],
+        url=None,
+        headers_env={},
+        credential_env="",
+        trusted=True,
+        display_name=None,
+    )
+    try:
+        with pytest.raises(ValueError, match="must pass an explicit test"):
+            await backend.set_connection_enabled(connection["id"], True)
+        stored = backend.integrations.get_connection(connection["id"])
+        assert stored is not None
+        assert stored["enabled"] is False
+    finally:
+        await backend.aclose()
 
 
 async def test_connection_enable_is_rejected_during_active_chat(tmp_path: Path) -> None:
@@ -998,6 +1099,10 @@ async def test_connection_enable_is_rejected_during_active_chat(tmp_path: Path) 
             await asyncio.sleep(0.001)
         with pytest.raises(ValueError, match="while an execution is active"):
             await backend.set_connection_enabled(connection["id"], True)
+        with pytest.raises(ValueError, match="cannot be tested while an execution is active"):
+            await backend.integration_test(connection["id"])
+        with pytest.raises(ValueError, match="while an execution is active"):
+            await backend.integration_disconnect(connection["id"])
         await send_task
         stored = backend.integrations.get_connection(connection["id"])
         assert stored is not None

@@ -177,6 +177,43 @@ def test_stdio_connection_names_and_arguments_are_bounded(tmp_path: Path) -> Non
         store.close()
 
 
+def test_connection_input_rejects_malformed_args_credentials_and_display_names(
+    tmp_path: Path,
+) -> None:
+    store = IntegrationStore(tmp_path / "reactor.db")
+    try:
+        with pytest.raises(ValueError, match="arguments must be a list"):
+            store.connect(
+                "filesystem",
+                server_name="files",
+                transport="stdio",
+                command="npx",
+                args="--help",  # type: ignore[arg-type]
+                trusted=True,
+            )
+        with pytest.raises(ValueError, match="display_name"):
+            store.connect(
+                "filesystem",
+                server_name="files",
+                transport="stdio",
+                command="npx",
+                args=["-y", "@modelcontextprotocol/server-filesystem"],
+                display_name="files\nignored",
+                trusted=True,
+            )
+        with pytest.raises(ValueError, match="without credentials"):
+            store.connect(
+                "filesystem",
+                server_name="files",
+                transport="streamable_http",
+                url="https://example.test/mcp?access-token=not-persisted",
+                trusted=True,
+            )
+        assert store.list_connections() == []
+    finally:
+        store.close()
+
+
 def test_registration_required_integrations_are_not_connectable(tmp_path: Path) -> None:
     store = IntegrationStore(tmp_path / "reactor.db")
     try:

@@ -76,6 +76,7 @@ class Dispatcher:
         self.register("integrations.connect", self._integrations_connect)
         self.register("integrations.test", self._integrations_test)
         self.register("integrations.set_enabled", self._integrations_set_enabled)
+        self.register("integrations.disconnect", self._integrations_disconnect)
 
     # ------------------------------------------------------------------
     async def dispatch(self, request: Request) -> Response:
@@ -442,7 +443,7 @@ class Dispatcher:
         integration_id = self._require_str(params, "integration_id")
         server_name = self._require_str(params, "server_name")
         transport = params.get("transport", "stdio")
-        if transport not in {"stdio", "streamable_http"}:
+        if not isinstance(transport, str) or transport not in {"stdio", "streamable_http"}:
             raise InvalidParams("transport must be stdio or streamable_http")
         command = params.get("command")
         url = params.get("url")
@@ -497,3 +498,8 @@ class Dispatcher:
             raise InvalidParams("enabled must be a boolean")
         updated = await self._backend.set_connection_enabled(connection_id, enabled)
         return {"connection_id": connection_id, "enabled": updated}
+
+    async def _integrations_disconnect(self, params: dict[str, Any]) -> dict[str, Any]:
+        connection_id = self._require_str(params, "connection_id")
+        disconnected = await self._backend.integration_disconnect(connection_id)
+        return {"connection_id": connection_id, "disconnected": disconnected}

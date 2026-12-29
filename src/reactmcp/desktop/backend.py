@@ -1037,16 +1037,49 @@ class Backend:
             await configure({})
 
     async def integration_test(self, connection_id: str) -> dict[str, Any]:
-        connection = self.integrations.get_connection(connection_id)
-        if connection is None:
-            raise ValueError(f"unknown integration connection: {connection_id}")
-        manager: MCPManager | None = None
-        try:
-            config = self._integration_server_config(connection)
-            manager = MCPManager({connection["server_name"]: config})
-            tools, failures = await asyncio.wait_for(manager.discover_all(), timeout=20)
-            if failures:
-                error = self._integration_error(connection, failures[0].message)
+        async with self._configuration_lock:
+            if self._executions or self.tasks.list_tasks(state="running", limit=1):
+                raise ValueError("integrations cannot be tested while an execution is active")
+            connection = self.integrations.get_connection(connection_id)
+            if connection is None:
+                raise ValueError(f"unknown integration connection: {connection_id}")
+            manager: MCPManager | None = None
+            try:
+                config = self._integration_server_config(connection)
+                manager = MCPManager({connection["server_name"]: config})
+                tools, failures = await asyncio.wait_for(manager.discover_all(), timeout=20)
+                if failures:
+                    error = self._integration_error(connection, failures[0].message)
+                    self.integrations.record_health(connection_id, False, error=error)
+                    return {
+                        "connection_id": connection_id,
+                        "healthy": False,
+                        "error": error,
+                        "tool_count": 0,
+                        "tools": [],
+                        "tools_truncated": False,
+                    }
+                self.integrations.record_health(connection_id, True)
+                public_tools = [
+                    {
+                        "id": tool.id,
+                        "name": tool.name[:256],
+                        "description": self._integration_error(connection, tool.description)[:500],
+                    }
+                    for tool in tools[:100]
+                ]
+                return {
+                    "connection_id": connection_id,
+                    "healthy": True,
+                    "error": None,
+                    "tool_count": len(tools),
+                    "tools": public_tools,
+                    "tools_truncated": len(tools) > len(public_tools),
+                }
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                error = self._integration_error(connection, f"{type(exc).__name__}: {exc}")
                 self.integrations.record_health(connection_id, False, error=error)
                 return {
                     "connection_id": connection_id,
@@ -1056,39 +1089,9 @@ class Backend:
                     "tools": [],
                     "tools_truncated": False,
                 }
-            self.integrations.record_health(connection_id, True)
-            public_tools = [
-                {
-                    "id": tool.id,
-                    "name": tool.name[:256],
-                    "description": self._integration_error(connection, tool.description)[:500],
-                }
-                for tool in tools[:100]
-            ]
-            return {
-                "connection_id": connection_id,
-                "healthy": True,
-                "error": None,
-                "tool_count": len(tools),
-                "tools": public_tools,
-                "tools_truncated": len(tools) > len(public_tools),
-            }
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            error = self._integration_error(connection, f"{type(exc).__name__}: {exc}")
-            self.integrations.record_health(connection_id, False, error=error)
-            return {
-                "connection_id": connection_id,
-                "healthy": False,
-                "error": error,
-                "tool_count": 0,
-                "tools": [],
-                "tools_truncated": False,
-            }
-        finally:
-            if manager is not None:
-                await manager.aclose()
+            finally:
+                if manager is not None:
+                    await manager.aclose()
 
     async def set_connection_enabled(self, connection_id: str, enabled: bool) -> bool:
         if not isinstance(enabled, bool):
@@ -1102,6 +1105,10 @@ class Backend:
             previous_enabled = connection["enabled"]
             if previous_enabled == enabled:
                 return True
+            if enabled and connection["last_health"] != "healthy":
+                raise ValueError(
+                    "the connection must pass an explicit test before it can be enabled"
+                )
             if not self.integrations.set_enabled(connection_id, enabled):
                 return False
             try:
@@ -1111,6 +1118,22 @@ class Backend:
                 await self._sync_runtime_integrations()
                 raise
             return True
+
+    async def integration_disconnect(self, connection_id: str) -> bool:
+        async with self._configuration_lock:
+            if self._executions or self.tasks.list_tasks(state="running", limit=1):
+                raise ValueError("integrations cannot change while an execution is active")
+            connection = self.integrations.get_connection(connection_id)
+            if connection is None:
+                return False
+            if connection["enabled"]:
+                configure = getattr(self.chat._runner, "configure_integrations", None)
+                if not callable(configure):
+                    raise ValueError(
+                        "the configured agent runner cannot unregister MCP connections"
+                    )
+                await configure({})
+            return self.integrations.disconnect(connection_id)
 
     # ------------------------------------------------------------------
     def shutdown(self) -> None:
