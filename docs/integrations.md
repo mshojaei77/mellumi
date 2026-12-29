@@ -67,7 +67,8 @@ store.record_health(exa["id"], healthy=False, error="spawn failed")
 - **Built-in** servers ship with ReActor and are first-party.
 - **`mcp` integrations** are external executables. Connecting one requires
   `trusted=True`, an explicit user decision after reviewing the command,
-  arguments and permissions. There is no silent install or auto-launch.
+  arguments and permissions. Saving does not launch the executable; only an
+  explicit Test action does.
 - **`managed`** integrations require external registration/credentials. The
   connection API rejects them in this build rather than pretending OAuth works.
 
@@ -82,9 +83,18 @@ not replace OS-level isolation or per-tool approval.
 - `record_health()` records `healthy`/`unhealthy` and a bounded error summary.
 - `disconnect()` removes the connection and its health state.
 
-Connections are surfaced to the desktop UI as connected/disconnected, enabled/
-disabled and healthy/unhealthy. The engine connects lazily and reports server
-failures per run instead of aborting the whole assistant.
+In the desktop UI, Save creates a disabled connection and does not launch it.
+The user must separately select **Test**; this starts the configured server,
+discovers its tools and records health. Only a healthy connection can then be
+enabled. Enabled connections are registered for foreground and scheduled agent
+runs and restored at backend startup. Disable and disconnect are rejected while
+an execution is active. Disconnect removes the saved configuration; an enabled
+connection is first unloaded from the idle runtime.
+
+The Integrations view shows connection state, the latest test error, and the
+discovered tool summaries from the current test. The tool list is capped in the
+UI; server tools remain subject to the existing agent permission and approval
+policy.
 
 ## Credentials and secrets
 

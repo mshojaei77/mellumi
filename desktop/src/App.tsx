@@ -4,11 +4,13 @@ import {
   cancelChat,
   cancelTask,
   checkBackend,
+  connectIntegration,
   configureProvider,
   createConversation,
   createTask,
   deleteProviderCredential,
   deleteConversation,
+  disconnectIntegration,
   getProviderStatus,
   getSettings,
   getTaskHistory,
@@ -25,7 +27,9 @@ import {
   respondToApproval,
   saveProviderCredential,
   sendChat,
+  setIntegrationEnabled,
   subscribeToDesktopEvents,
+  testIntegration,
   updateSettings,
   type ChatMessage,
   type Conversation,
@@ -33,7 +37,9 @@ import {
   type DesktopTask,
   type DesktopTaskEvent,
   type IntegrationCatalogItem,
+  type IntegrationConnectInput,
   type IntegrationConnection,
+  type IntegrationTestResult,
   type ProviderProfileInput,
 } from "./desktopApi";
 import type { TaskSchedule } from "./taskSchedule";
@@ -272,6 +278,36 @@ function App() {
       );
     }
     setIntegrationsLoading(false);
+  }
+
+  async function connectSavedIntegration(input: IntegrationConnectInput): Promise<void> {
+    const connection = await connectIntegration(input);
+    recordActivity(`Saved ${connection.display_name} disabled`);
+    await refreshIntegrations();
+  }
+
+  async function testSavedIntegration(connectionId: string): Promise<IntegrationTestResult> {
+    const result = await testIntegration(connectionId);
+    recordActivity(result.healthy ? "Integration test passed" : "Integration test failed");
+    await refreshIntegrations();
+    return result;
+  }
+
+  async function setSavedIntegrationEnabled(
+    connectionId: string,
+    enabled: boolean,
+  ): Promise<void> {
+    const updated = await setIntegrationEnabled(connectionId, enabled);
+    if (!updated) throw new Error("That connection no longer exists.");
+    await refreshIntegrations();
+    recordActivity(enabled ? "Integration enabled" : "Integration disabled");
+  }
+
+  async function disconnectSavedIntegration(connectionId: string): Promise<void> {
+    const disconnected = await disconnectIntegration(connectionId);
+    if (!disconnected) throw new Error("That connection no longer exists.");
+    await refreshIntegrations();
+    recordActivity("Integration disconnected");
   }
 
   async function initialize(): Promise<void> {
@@ -1306,6 +1342,10 @@ function App() {
             loading={integrationsLoading()}
             error={integrationsError()}
             onRefresh={() => void refreshIntegrations()}
+            onConnect={connectSavedIntegration}
+            onTest={testSavedIntegration}
+            onSetEnabled={setSavedIntegrationEnabled}
+            onDisconnect={disconnectSavedIntegration}
           />
         </Show>
         <Show when={activeView() === "activity"}>

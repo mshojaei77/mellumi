@@ -84,17 +84,49 @@ export interface IntegrationCatalogItem {
   capabilities: string[];
   required_permissions: string[];
   auth: string;
+  install: string;
   setup: string;
   status: string;
+  suggested_command: string | null;
 }
 
 export interface IntegrationConnection {
   id: string;
   integration_id: string;
   display_name: string;
+  server_name: string;
+  transport: "stdio" | "streamable_http";
   enabled: boolean;
   last_health: string | null;
   last_error: string | null;
+}
+
+export interface IntegrationConnectInput {
+  integration_id: string;
+  server_name: string;
+  display_name: string;
+  transport: "stdio" | "streamable_http";
+  command?: string;
+  args: string[];
+  url?: string;
+  headers_env: Record<string, string>;
+  credential_env: string;
+  trusted: boolean;
+}
+
+export interface IntegrationTestTool {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface IntegrationTestResult {
+  connection_id: string;
+  healthy: boolean;
+  error: string | null;
+  tool_count: number;
+  tools: IntegrationTestTool[];
+  tools_truncated: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -668,8 +700,10 @@ export async function loadIntegrationCatalog(): Promise<IntegrationCatalogItem[]
       typeof value.name !== "string" ||
       typeof value.description !== "string" ||
       typeof value.auth !== "string" ||
+      typeof value.install !== "string" ||
       typeof value.setup !== "string" ||
       typeof value.status !== "string" ||
+      (value.suggested_command !== null && typeof value.suggested_command !== "string") ||
       !Array.isArray(value.capabilities) ||
       !Array.isArray(value.required_permissions)
     ) {
@@ -680,8 +714,10 @@ export async function loadIntegrationCatalog(): Promise<IntegrationCatalogItem[]
       name: value.name,
       description: value.description,
       auth: value.auth,
+      install: value.install,
       setup: value.setup,
       status: value.status,
+      suggested_command: value.suggested_command,
       capabilities: value.capabilities.filter((entry): entry is string => typeof entry === "string"),
       required_permissions: value.required_permissions.filter(
         (entry): entry is string => typeof entry === "string",
@@ -698,33 +734,113 @@ export async function loadIntegrationConnections(): Promise<IntegrationConnectio
   if (!Array.isArray(result.connections)) {
     throw new Error("The backend returned an invalid integration connections list.");
   }
-  return result.connections.map((item) => {
-    const value = record(item, "integration connection");
+  return result.connections.map(parseIntegrationConnection);
+}
+
+function parseIntegrationConnection(item: unknown): IntegrationConnection {
+  const value = record(item, "integration connection");
+  if (
+    typeof value.id !== "string" ||
+    typeof value.integration_id !== "string" ||
+    typeof value.display_name !== "string" ||
+    typeof value.server_name !== "string" ||
+    (value.transport !== "stdio" && value.transport !== "streamable_http") ||
+    typeof value.enabled !== "boolean"
+  ) {
+    throw new Error("The backend returned an invalid integration connection.");
+  }
+  const lastHealth = value.last_health;
+  const lastError = value.last_error;
+  if (
+    (lastHealth !== null && typeof lastHealth !== "string") ||
+    (lastError !== null && typeof lastError !== "string")
+  ) {
+    throw new Error("The backend returned an invalid integration connection.");
+  }
+  return {
+    id: value.id,
+    integration_id: value.integration_id,
+    display_name: value.display_name,
+    server_name: value.server_name,
+    transport: value.transport,
+    enabled: value.enabled,
+    last_health: lastHealth,
+    last_error: lastError,
+  };
+}
+
+export async function connectIntegration(
+  input: IntegrationConnectInput,
+): Promise<IntegrationConnection> {
+  const result = record(
+    await rpc<unknown>("integrations.connect", {
+      integration_id: input.integration_id,
+      server_name: input.server_name,
+      display_name: input.display_name,
+      transport: input.transport,
+      command: input.command,
+      args: input.args,
+      url: input.url,
+      headers_env: input.headers_env,
+      credential_env: input.credential_env,
+      trusted: input.trusted,
+    }),
+    "integration connection",
+  );
+  const connection = parseIntegrationConnection(result.connection);
+  if (connection.enabled) {
+    throw new Error("The backend unexpectedly enabled a new integration connection.");
+  }
+  return connection;
+}
+
+export async function testIntegration(connectionId: string): Promise<IntegrationTestResult> {
+  const value = record(
+    await rpc<unknown>("integrations.test", { connection_id: connectionId }),
+    "integration test result",
+  );
+  if (
+    typeof value.connection_id !== "string" ||
+    typeof value.healthy !== "boolean" ||
+    (value.error !== null && typeof value.error !== "string") ||
+    typeof value.tool_count !== "number" ||
+    !Number.isInteger(value.tool_count) ||
+    value.tool_count < 0 ||
+    !Array.isArray(value.tools) ||
+    typeof value.tools_truncated !== "boolean"
+  ) {
+    throw new Error("The backend returned an invalid integration test result.");
+  }
+  const tools = value.tools.map((item) => {
+    const tool = record(item, "integration test tool");
     if (
-      typeof value.id !== "string" ||
-      typeof value.integration_id !== "string" ||
-      typeof value.display_name !== "string" ||
-      typeof value.enabled !== "boolean"
+      typeof tool.id !== "string" ||
+      typeof tool.name !== "string" ||
+      typeof tool.description !== "string"
     ) {
-      throw new Error("The backend returned an invalid integration connection.");
+      throw new Error("The backend returned an invalid integration test tool.");
     }
-    const lastHealth = value.last_health;
-    const lastError = value.last_error;
-    if (
-      (lastHealth !== null && typeof lastHealth !== "string") ||
-      (lastError !== null && typeof lastError !== "string")
-    ) {
-      throw new Error("The backend returned an invalid integration connection.");
-    }
-    return {
-      id: value.id,
-      integration_id: value.integration_id,
-      display_name: value.display_name,
-      enabled: value.enabled,
-      last_health: lastHealth,
-      last_error: lastError,
-    };
+    return { id: tool.id, name: tool.name, description: tool.description };
   });
+  return {
+    connection_id: value.connection_id,
+    healthy: value.healthy,
+    error: value.error,
+    tool_count: value.tool_count,
+    tools,
+    tools_truncated: value.tools_truncated,
+  };
+}
+
+export async function disconnectIntegration(connectionId: string): Promise<boolean> {
+  const result = record(
+    await rpc<unknown>("integrations.disconnect", { connection_id: connectionId }),
+    "integration disconnect",
+  );
+  if (typeof result.disconnected !== "boolean") {
+    throw new Error("The backend returned an invalid integration disconnect response.");
+  }
+  return result.disconnected;
 }
 
 export async function setIntegrationEnabled(connectionId: string, enabled: boolean): Promise<boolean> {

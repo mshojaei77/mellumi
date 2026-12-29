@@ -4,7 +4,9 @@ import type {
   DesktopTask,
   DesktopTaskEvent,
   IntegrationCatalogItem,
+  IntegrationConnectInput,
   IntegrationConnection,
+  IntegrationTestResult,
   ProviderProfileInput,
 } from "../desktopApi";
 import type { ProviderStatus } from "../desktopProtocol";
@@ -15,6 +17,10 @@ import {
   type TaskSchedule,
   type TaskScheduleDraft,
 } from "../taskSchedule";
+import {
+  buildIntegrationConnectInput,
+  suggestedStdioCommand,
+} from "../integrationForm";
 
 export interface ActivityEntry {
   id: number;
@@ -473,9 +479,145 @@ interface IntegrationsWorkspaceProps {
   loading: boolean;
   error: string;
   onRefresh: () => void;
+  onConnect: (input: IntegrationConnectInput) => Promise<void>;
+  onTest: (connectionId: string) => Promise<IntegrationTestResult>;
+  onSetEnabled: (connectionId: string, enabled: boolean) => Promise<void>;
+  onDisconnect: (connectionId: string) => Promise<void>;
 }
 
 export function IntegrationsWorkspace(props: IntegrationsWorkspaceProps) {
+  const [selectedIntegrationId, setSelectedIntegrationId] = createSignal("");
+  const [displayName, setDisplayName] = createSignal("");
+  const [serverName, setServerName] = createSignal("");
+  const [transport, setTransport] = createSignal<"stdio" | "streamable_http">("stdio");
+  const [command, setCommand] = createSignal("");
+  const [argsText, setArgsText] = createSignal("");
+  const [url, setUrl] = createSignal("");
+  const [credentialEnv, setCredentialEnv] = createSignal("");
+  const [headerName, setHeaderName] = createSignal("");
+  const [trusted, setTrusted] = createSignal(false);
+  const [connecting, setConnecting] = createSignal(false);
+  const [busyConnectionId, setBusyConnectionId] = createSignal<string>();
+  const [actionError, setActionError] = createSignal("");
+  const [testResults, setTestResults] = createSignal<Record<string, IntegrationTestResult>>({});
+
+  const connectable = () =>
+    props.catalog.filter(
+      (item) =>
+        item.install === "mcp" &&
+        item.status !== "blocked" &&
+        !props.connections.some((connection) => connection.integration_id === item.id),
+    );
+  const selectedIntegration = () =>
+    connectable().find((item) => item.id === selectedIntegrationId());
+
+  createEffect(() => {
+    const candidates = connectable();
+    const currentId = selectedIntegrationId();
+    const integration =
+      candidates.find((item) => item.id === currentId) ??
+      candidates[0];
+    if (!integration) {
+      if (currentId) setSelectedIntegrationId("");
+      return;
+    }
+    if (integration.id !== currentId) setSelectedIntegrationId(integration.id);
+    const suggestion = suggestedStdioCommand(integration.suggested_command);
+    setDisplayName(integration.name);
+    setServerName(integration.id);
+    setTransport("stdio");
+    setCommand(suggestion.command);
+    setArgsText(suggestion.argsText);
+    setUrl("");
+    setCredentialEnv("");
+    setHeaderName("");
+    setTrusted(false);
+  });
+
+  async function submitConnection(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (connecting()) return;
+    const integration = selectedIntegration();
+    if (!integration) return;
+    setActionError("");
+    setConnecting(true);
+    try {
+      const input = buildIntegrationConnectInput(integration, {
+        displayName: displayName(),
+        serverName: serverName(),
+        transport: transport(),
+        command: command(),
+        argsText: argsText(),
+        url: url(),
+        credentialEnv: credentialEnv(),
+        headerName: headerName(),
+        trusted: trusted(),
+      });
+      await props.onConnect(input);
+      setTrusted(false);
+    } catch (failure) {
+      setActionError(
+        failure instanceof Error ? failure.message : "The connection could not be saved.",
+      );
+    } finally {
+      setConnecting(false);
+    }
+  }
+
+  async function testConnection(connectionId: string): Promise<void> {
+    if (busyConnectionId()) return;
+    setActionError("");
+    setBusyConnectionId(connectionId);
+    try {
+      const result = await props.onTest(connectionId);
+      setTestResults((current) => ({ ...current, [connectionId]: result }));
+    } catch (failure) {
+      setActionError(
+        failure instanceof Error ? failure.message : "The connection test could not run.",
+      );
+    } finally {
+      setBusyConnectionId(undefined);
+    }
+  }
+
+  async function setConnectionEnabled(
+    connectionId: string,
+    enabled: boolean,
+  ): Promise<void> {
+    if (busyConnectionId()) return;
+    setActionError("");
+    setBusyConnectionId(connectionId);
+    try {
+      await props.onSetEnabled(connectionId, enabled);
+    } catch (failure) {
+      setActionError(
+        failure instanceof Error ? failure.message : "The connection state could not change.",
+      );
+    } finally {
+      setBusyConnectionId(undefined);
+    }
+  }
+
+  async function disconnectConnection(connectionId: string): Promise<void> {
+    if (busyConnectionId()) return;
+    setActionError("");
+    setBusyConnectionId(connectionId);
+    try {
+      await props.onDisconnect(connectionId);
+      setTestResults((current) => {
+        const next = { ...current };
+        delete next[connectionId];
+        return next;
+      });
+    } catch (failure) {
+      setActionError(
+        failure instanceof Error ? failure.message : "The connection could not be removed.",
+      );
+    } finally {
+      setBusyConnectionId(undefined);
+    }
+  }
+
   return (
     <section class="panel-workspace" aria-labelledby="integrations-title">
       <header class="panel-heading">
@@ -488,29 +630,169 @@ export function IntegrationsWorkspace(props: IntegrationsWorkspaceProps) {
         </button>
       </header>
       <p class="panel-notice">
-        This build can show the integration catalog and saved connection records. It cannot create,
-        test, or attach connections to the agent runtime yet.
+        New connections are saved disabled. Test is a separate action that starts the reviewed
+        server for tool discovery; only a healthy, tested connection can be enabled for agent runs.
       </p>
       <Show when={props.error}>
         <p class="panel-error" role="alert">
           {props.error}
         </p>
       </Show>
-      <Show when={props.connections.length > 0}>
-        <section class="saved-connections" aria-labelledby="saved-connections-title">
-          <h3 id="saved-connections-title">Saved connection records</h3>
-          <ul>
-            <For each={props.connections}>
-              {(connection) => (
-                <li>
-                  <strong>{connection.display_name}</strong>
-                  <span>{connection.enabled ? "Enabled in saved settings" : "Disabled in saved settings"}</span>
-                  <span>Runtime connection not verified</span>
-                </li>
-              )}
-            </For>
-          </ul>
-        </section>
+      <Show when={actionError()}>
+        <p class="panel-error" role="alert">
+          {actionError()}
+        </p>
+      </Show>
+      <Show when={connectable().length > 0}>
+        <form class="integration-connect-form" onSubmit={(event) => void submitConnection(event)}>
+          <div class="integration-form-heading">
+            <div>
+              <h3>Connect an MCP server</h3>
+              <p>Saving does not start the process. Review the command before using Test.</p>
+            </div>
+          </div>
+          <div class="integration-form-fields">
+            <label for="integration-to-connect">
+              <span>Integration</span>
+              <select
+                id="integration-to-connect"
+                value={selectedIntegrationId()}
+                onChange={(event) => setSelectedIntegrationId(event.currentTarget.value)}
+                disabled={connecting() || props.loading}
+              >
+                <For each={connectable()}>
+                  {(integration) => <option value={integration.id}>{integration.name}</option>}
+                </For>
+              </select>
+            </label>
+            <label for="integration-display-name">
+              <span>Display name</span>
+              <input
+                id="integration-display-name"
+                maxlength="128"
+                required
+                value={displayName()}
+                onInput={(event) => setDisplayName(event.currentTarget.value)}
+                disabled={connecting() || props.loading}
+              />
+            </label>
+            <label for="integration-server-name">
+              <span>Runtime server name</span>
+              <input
+                id="integration-server-name"
+                maxlength="64"
+                pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}"
+                required
+                value={serverName()}
+                onInput={(event) => setServerName(event.currentTarget.value)}
+                disabled={connecting() || props.loading}
+              />
+            </label>
+            <label for="integration-transport">
+              <span>Transport</span>
+              <select
+                id="integration-transport"
+                value={transport()}
+                onChange={(event) =>
+                  setTransport(event.currentTarget.value as "stdio" | "streamable_http")
+                }
+                disabled={connecting() || props.loading}
+              >
+                <option value="stdio">Local process (stdio)</option>
+                <option value="streamable_http">Streamable HTTP</option>
+              </select>
+            </label>
+            <Show when={transport() === "stdio"}>
+              <label for="integration-command">
+                <span>Executable command</span>
+                <input
+                  id="integration-command"
+                  maxlength="1024"
+                  required
+                  value={command()}
+                  onInput={(event) => setCommand(event.currentTarget.value)}
+                  disabled={connecting() || props.loading}
+                />
+              </label>
+              <label class="integration-args-field" for="integration-args">
+                <span>Arguments (one per line)</span>
+                <textarea
+                  id="integration-args"
+                  rows="3"
+                  value={argsText()}
+                  onInput={(event) => setArgsText(event.currentTarget.value)}
+                  disabled={connecting() || props.loading}
+                />
+              </label>
+              <Show when={selectedIntegration()?.id === "filesystem"}>
+                <p class="integration-form-hint">
+                  Add only directory roots you approve. The filesystem server can access the paths
+                  you pass here.
+                </p>
+              </Show>
+            </Show>
+            <Show when={transport() === "streamable_http"}>
+              <label class="integration-url-field" for="integration-url">
+                <span>Server URL</span>
+                <input
+                  id="integration-url"
+                  type="url"
+                  maxlength="2048"
+                  required
+                  value={url()}
+                  onInput={(event) => setUrl(event.currentTarget.value)}
+                  placeholder="https://example.test/mcp"
+                  disabled={connecting() || props.loading}
+                />
+              </label>
+            </Show>
+            <label for="integration-credential-env">
+              <span>Credential environment variable (optional)</span>
+              <input
+                id="integration-credential-env"
+                maxlength="128"
+                pattern="[A-Za-z_][A-Za-z0-9_]*"
+                value={credentialEnv()}
+                onInput={(event) => setCredentialEnv(event.currentTarget.value)}
+                placeholder="MCP_SERVER_TOKEN"
+                disabled={connecting() || props.loading}
+              />
+            </label>
+            <Show when={transport() === "streamable_http"}>
+              <label for="integration-header-name">
+                <span>HTTP header for that variable (optional)</span>
+                <input
+                  id="integration-header-name"
+                  maxlength="128"
+                  pattern="[A-Za-z0-9-]+"
+                  value={headerName()}
+                  onInput={(event) => setHeaderName(event.currentTarget.value)}
+                  disabled={connecting() || props.loading}
+                />
+              </label>
+            </Show>
+          </div>
+          <p class="integration-credential-note">
+            Credentials are referenced by environment-variable name only and must already be
+            available to the backend process. Secret values are not saved in the connection record.
+          </p>
+          <label class="integration-trust-option">
+            <input
+              type="checkbox"
+              checked={trusted()}
+              onChange={(event) => setTrusted(event.currentTarget.checked)}
+              disabled={connecting() || props.loading}
+            />
+            <span>I reviewed this server’s source and permissions, and I trust it to run locally.</span>
+          </label>
+          <button
+            class="integration-connect-button"
+            type="submit"
+            disabled={!trusted() || connecting() || props.loading || !selectedIntegration()}
+          >
+            {connecting() ? "Saving connection…" : "Save connection (disabled)"}
+          </button>
+        </form>
       </Show>
       <Show when={!props.loading && props.catalog.length > 0}>
         <ul class="integration-list">
@@ -533,8 +815,14 @@ export function IntegrationsWorkspace(props: IntegrationsWorkspaceProps) {
                       <dd>{integration.auth.replace(/_/g, " ")}</dd>
                     </div>
                     <div>
-                      <dt>Connection record</dt>
-                      <dd>{connection() ? "Saved" : "None"}</dd>
+                      <dt>Connection</dt>
+                      <dd>
+                        {connection()
+                          ? connection()!.enabled
+                            ? "Enabled"
+                            : "Disabled"
+                          : "Not connected"}
+                      </dd>
                     </div>
                   </dl>
                   <p class="integration-setup">{integration.setup}</p>
@@ -542,6 +830,90 @@ export function IntegrationsWorkspace(props: IntegrationsWorkspaceProps) {
                     <p class="integration-permissions">
                       Permissions: {integration.required_permissions.join(", ")}
                     </p>
+                  </Show>
+                  <Show when={connection()}>
+                    {(saved) => {
+                      const testResult = () => testResults()[saved().id];
+                      const busy = () => busyConnectionId() === saved().id;
+                      return (
+                        <div class="integration-saved-controls">
+                          <p class="integration-connection-detail">
+                            {saved().display_name} · {saved().server_name} ·{" "}
+                            {saved().transport === "stdio" ? "stdio" : "Streamable HTTP"} ·{" "}
+                            {saved().last_health ?? "not tested"}
+                          </p>
+                          <Show when={saved().last_error}>
+                            <p class="integration-error-detail" role="status">
+                              Last test: {saved().last_error}
+                            </p>
+                          </Show>
+                          <Show when={testResult()}>
+                            {(result) => (
+                              <div class="integration-test-summary" role="status">
+                                <p>
+                                  {result().healthy
+                                    ? `Healthy · ${result().tool_count} tool${result().tool_count === 1 ? "" : "s"} discovered`
+                                    : `Test failed: ${result().error ?? "No tool response was received."}`}
+                                </p>
+                                <Show when={result().tools.length > 0}>
+                                  <ul>
+                                    <For each={result().tools.slice(0, 12)}>
+                                      {(tool) => (
+                                        <li>
+                                          <strong>{tool.name}</strong>
+                                          <span>{tool.description}</span>
+                                        </li>
+                                      )}
+                                    </For>
+                                  </ul>
+                                </Show>
+                                <Show
+                                  when={result().tools.length > 12 || result().tools_truncated}
+                                >
+                                  <p>
+                                    Showing the first 12 of {result().tool_count} discovered tools.
+                                  </p>
+                                </Show>
+                              </div>
+                            )}
+                          </Show>
+                          <div class="integration-actions">
+                            <button
+                              type="button"
+                              aria-label={`Test ${saved().display_name}`}
+                              onClick={() => void testConnection(saved().id)}
+                              disabled={Boolean(busyConnectionId())}
+                            >
+                              {busy() ? "Working…" : "Test"}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`${saved().enabled ? "Disable" : "Enable"} ${
+                                saved().display_name
+                              }`}
+                              onClick={() =>
+                                void setConnectionEnabled(saved().id, !saved().enabled)
+                              }
+                              disabled={
+                                Boolean(busyConnectionId()) ||
+                                (!saved().enabled && saved().last_health !== "healthy")
+                              }
+                            >
+                              {saved().enabled ? "Disable" : "Enable"}
+                            </button>
+                            <button
+                              class="integration-disconnect-action"
+                              type="button"
+                              aria-label={`Disconnect ${saved().display_name}`}
+                              onClick={() => void disconnectConnection(saved().id)}
+                              disabled={Boolean(busyConnectionId())}
+                            >
+                              Disconnect
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }}
                   </Show>
                 </li>
               );
