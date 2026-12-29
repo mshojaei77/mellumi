@@ -48,13 +48,126 @@ def test_version_one_store_migrates_to_include_settings(tmp_path: Path) -> None:
 
     with sqlite3.connect(db_path) as connection:
         connection.execute("DROP TABLE app_settings")
+        connection.execute("DROP TABLE approval_requests")
         connection.execute("PRAGMA user_version = 1")
 
     with PersonalStore(db_path) as migrated:
         assert migrated.get_conversation(conversation_id) is not None
         migrated.update_app_settings({"history_limit": 12})
         assert migrated.get_app_settings() == {"history_limit": 12}
-        assert migrated._conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert migrated._conn.execute("PRAGMA user_version").fetchone()[0] == 3
+
+
+def test_version_two_store_migrates_to_include_approval_requests(tmp_path: Path) -> None:
+    db_path = tmp_path / "reactor.db"
+    with PersonalStore(db_path) as store:
+        store.update_app_settings({"history_limit": 12})
+
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("DROP TABLE approval_requests")
+        connection.execute("PRAGMA user_version = 2")
+
+    with PersonalStore(db_path) as migrated:
+        assert migrated.get_app_settings() == {"history_limit": 12}
+        assert migrated._conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        tables = {
+            row[0]
+            for row in migrated._conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        assert "approval_requests" in tables
+
+
+def test_approval_records_are_owner_bound_one_time_and_expire(tmp_path: Path) -> None:
+    with PersonalStore(tmp_path / "reactor.db") as store:
+        store.create_approval_request(
+            request_id="request-approved",
+            owner_id="session-a",
+            run_id="run-a",
+            operation_fingerprint="fingerprint-a",
+            policy_revision="policy-a",
+            preview={"tool_id": "workspace.write", "arguments": {"path": "notes.md"}},
+            created_at="2026-12-29T10:00:00+00:00",
+            expires_at="2026-12-29T10:02:00+00:00",
+        )
+        store.create_approval_request(
+            request_id="request-expired",
+            owner_id="session-a",
+            run_id="run-b",
+            operation_fingerprint="fingerprint-b",
+            policy_revision="policy-a",
+            preview={"tool_id": "workspace.write"},
+            created_at="2026-12-29T10:00:00+00:00",
+            expires_at="2026-12-29T10:01:00+00:00",
+        )
+
+        assert (
+            store.resolve_approval_request(
+                request_id="request-approved",
+                owner_id="other-session",
+                approved=True,
+                now="2026-12-29T10:00:30+00:00",
+            )
+            is None
+        )
+        approved = store.resolve_approval_request(
+            request_id="request-approved",
+            owner_id="session-a",
+            approved=True,
+            now="2026-12-29T10:00:30+00:00",
+        )
+        assert approved is not None
+        assert approved["state"] == "approved"
+        assert approved["operation_fingerprint"] == "fingerprint-a"
+        assert approved["policy_revision"] == "policy-a"
+        assert approved["preview"]["tool_id"] == "workspace.write"
+
+        duplicate = store.resolve_approval_request(
+            request_id="request-approved",
+            owner_id="session-a",
+            approved=False,
+            now="2026-12-29T10:00:45+00:00",
+        )
+        assert duplicate is not None
+        assert duplicate["state"] == "approved"
+
+        expired = store.resolve_approval_request(
+            request_id="request-expired",
+            owner_id="session-a",
+            approved=True,
+            now="2026-12-29T10:01:00+00:00",
+        )
+        assert expired is not None
+        assert expired["state"] == "expired"
+
+        assert store.expire_unresolved_approval_requests() == 0
+
+
+def test_restart_expires_unresolved_approval_records(tmp_path: Path) -> None:
+    db_path = tmp_path / "reactor.db"
+    with PersonalStore(db_path) as store:
+        store.create_approval_request(
+            request_id="request-pending",
+            owner_id="old-session",
+            run_id="run-a",
+            operation_fingerprint="fingerprint-a",
+            policy_revision="policy-a",
+            preview={"tool_id": "workspace.write"},
+            created_at="2026-12-29T10:00:00+00:00",
+            expires_at="2026-12-29T10:02:00+00:00",
+        )
+
+    with PersonalStore(db_path) as restarted:
+        assert restarted.expire_unresolved_approval_requests() == 1
+        expired = restarted.resolve_approval_request(
+            request_id="request-pending",
+            owner_id="old-session",
+            approved=True,
+            now="2026-12-29T10:00:30+00:00",
+        )
+        assert expired is not None
+        assert expired["state"] == "expired"
 
 
 def test_message_search_uses_fts5_and_returns_snippets(tmp_path: Path) -> None:
@@ -160,7 +273,7 @@ def test_export_contains_conversations_messages_and_memories(
 
         payload = store.export(export_path)
         assert export_path.is_file()
-        assert payload["schema_version"] == 2
+        assert payload["schema_version"] == 3
         assert len(payload["conversations"]) == 1
         assert payload["conversations"][0]["messages"][0]["content"] == ("Remember this export")
         assert len(payload["memories"]) == 1

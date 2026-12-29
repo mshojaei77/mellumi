@@ -23,7 +23,7 @@ from typing import Any, Literal
 MessageRole = Literal["system", "user", "assistant", "tool"]
 MemoryKind = Literal["fact", "preference", "episode", "procedure", "prospective"]
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _MAX_CONTENT_CHARS = 2_000_000
 _MESSAGE_ROLES: tuple[str, ...] = ("system", "user", "assistant", "tool")
 _MEMORY_KINDS: tuple[str, ...] = (
@@ -121,6 +121,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
 """
 
 
@@ -205,6 +206,7 @@ class PersonalStore:
                 return
             if version == 0:
                 self._conn.executescript(_SCHEMA)
+                self._create_approval_schema()
                 self._conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
                 return
             if version == 1:
@@ -213,6 +215,12 @@ class PersonalStore:
                         "CREATE TABLE IF NOT EXISTS app_settings ("
                         "key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)"
                     )
+                    self._create_approval_schema()
+                    self._conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+                return
+            if version == 2:
+                with self._conn:
+                    self._create_approval_schema()
                     self._conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
                 return
             if version != _SCHEMA_VERSION:
@@ -220,6 +228,20 @@ class PersonalStore:
                     f"Database schema {version} is not compatible with this build "
                     f"(expected {_SCHEMA_VERSION})"
                 )
+
+    def _create_approval_schema(self) -> None:
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS approval_requests ("
+            "request_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, run_id TEXT NOT NULL, "
+            "operation_fingerprint TEXT NOT NULL, policy_revision TEXT NOT NULL, "
+            "preview TEXT NOT NULL, "
+            "state TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'denied', 'expired')), "
+            "created_at TEXT NOT NULL, expires_at TEXT NOT NULL, resolved_at TEXT)"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_approval_requests_owner_state "
+            "ON approval_requests (owner_id, state, expires_at)"
+        )
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -254,6 +276,112 @@ class PersonalStore:
                     for key, value in values.items()
                 ],
             )
+
+    def create_approval_request(
+        self,
+        *,
+        request_id: str,
+        owner_id: str,
+        run_id: str,
+        operation_fingerprint: str,
+        policy_revision: str,
+        preview: dict[str, Any],
+        created_at: str,
+        expires_at: str,
+    ) -> None:
+        for field_name, value, max_chars in (
+            ("request_id", request_id, 128),
+            ("owner_id", owner_id, 128),
+            ("run_id", run_id, 128),
+            ("operation_fingerprint", operation_fingerprint, 128),
+            ("policy_revision", policy_revision, 128),
+            ("created_at", created_at, 64),
+            ("expires_at", expires_at, 64),
+        ):
+            if not isinstance(value, str) or not value or len(value) > max_chars:
+                raise ValueError(f"{field_name} must be a non-empty bounded string")
+        if not isinstance(preview, dict):
+            raise ValueError("approval preview must be an object")
+        preview_json = json.dumps(
+            preview, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        )
+        if len(preview_json.encode("utf-8")) > 32_768:
+            raise ValueError("approval preview exceeds the maximum size")
+        with self._transaction() as conn:
+            conn.execute(
+                "INSERT INTO approval_requests "
+                "(request_id, owner_id, run_id, operation_fingerprint, policy_revision, "
+                "preview, state, created_at, expires_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+                (
+                    request_id,
+                    owner_id,
+                    run_id,
+                    operation_fingerprint,
+                    policy_revision,
+                    preview_json,
+                    created_at,
+                    expires_at,
+                ),
+            )
+
+    def resolve_approval_request(
+        self,
+        *,
+        request_id: str,
+        owner_id: str,
+        approved: bool,
+        now: str,
+    ) -> dict[str, Any] | None:
+        if not isinstance(approved, bool):
+            raise ValueError("approval decision must be a boolean")
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM approval_requests WHERE request_id = ? AND owner_id = ?",
+                (request_id, owner_id),
+            ).fetchone()
+            if row is None:
+                return None
+            if row["state"] == "pending":
+                state = (
+                    "expired"
+                    if row["expires_at"] <= now
+                    else ("approved" if approved else "denied")
+                )
+                conn.execute(
+                    "UPDATE approval_requests SET state = ?, resolved_at = ? "
+                    "WHERE request_id = ? AND owner_id = ? AND state = 'pending'",
+                    (state, now, request_id, owner_id),
+                )
+                row = conn.execute(
+                    "SELECT * FROM approval_requests WHERE request_id = ? AND owner_id = ?",
+                    (request_id, owner_id),
+                ).fetchone()
+            return self._approval_record(row)
+
+    def expire_unresolved_approval_requests(self) -> int:
+        now = utcnow()
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                "UPDATE approval_requests SET state = 'expired', resolved_at = ? "
+                "WHERE state = 'pending'",
+                (now,),
+            )
+            return cursor.rowcount
+
+    @staticmethod
+    def _approval_record(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "request_id": row["request_id"],
+            "run_id": row["run_id"],
+            "operation_fingerprint": row["operation_fingerprint"],
+            "policy_revision": row["policy_revision"],
+            "preview": _parse_json(row["preview"], {}),
+            "state": row["state"],
+            "created_at": row["created_at"],
+            "expires_at": row["expires_at"],
+            "resolved_at": row["resolved_at"],
+        }
 
     def __enter__(self) -> PersonalStore:
         return self
