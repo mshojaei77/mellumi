@@ -766,6 +766,148 @@ async def test_providers_tasks_and_integrations_are_real_reads(tmp_path: Path) -
         backend.shutdown()
 
 
+async def test_desktop_can_connect_and_test_a_reviewed_local_mcp_server(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "integration_server.py"
+    script.write_text(
+        """
+from mcp.server.mcpserver import MCPServer
+
+server = MCPServer(name="local-test", version="1.0")
+
+@server.tool(name="lookup", description="Look up a test value.")
+def lookup(value: str) -> str:
+    return value
+
+if __name__ == "__main__":
+    server.run(transport="stdio")
+""",
+        encoding="utf-8",
+    )
+    backend = make_backend(tmp_path)
+    dispatcher = Dispatcher(backend)
+    try:
+        connected = await call(
+            dispatcher,
+            "integrations.connect",
+            {
+                "integration_id": "filesystem",
+                "server_name": "local_files",
+                "transport": "stdio",
+                "command": sys.executable,
+                "args": [str(script)],
+                "trusted": True,
+            },
+        )
+        connection = connected["connection"]
+        assert connection["enabled"] is False
+        assert connection["last_health"] is None
+
+        tested = await call(
+            dispatcher,
+            "integrations.test",
+            {"connection_id": connection["id"]},
+        )
+        assert tested["healthy"] is True
+        assert tested["tool_count"] == 1
+        assert tested["tools"] == [
+            {
+                "id": "local_files.lookup",
+                "name": "lookup",
+                "description": "Look up a test value.",
+            }
+        ]
+
+        stored = await call(dispatcher, "integrations.connections", {})
+        assert stored["connections"][0]["last_health"] == "healthy"
+        assert stored["connections"][0]["last_error"] is None
+    finally:
+        await backend.aclose()
+
+
+async def test_desktop_rejects_untrusted_mcp_launches_without_saving(
+    tmp_path: Path,
+) -> None:
+    backend = make_backend(tmp_path)
+    dispatcher = Dispatcher(backend)
+    try:
+        response = await call_raw(
+            dispatcher,
+            "integrations.connect",
+            {
+                "integration_id": "filesystem",
+                "server_name": "local_files",
+                "transport": "stdio",
+                "command": sys.executable,
+                "args": ["-c", "pass"],
+                "trusted": False,
+            },
+        )
+        assert response.error is not None
+        assert response.error.code == "INVALID_PARAMS"
+        assert await backend.integration_connections() == []
+    finally:
+        await backend.aclose()
+
+
+async def test_integration_test_redacts_credentials_from_persisted_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "private-integration-credential"
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=None,
+        env={"INTEGRATION_TEST_SECRET": secret},
+        runner=FakeRunner(),
+    )
+    dispatcher = Dispatcher(backend)
+
+    class FailedDiscoveryManager:
+        def __init__(self, _servers: dict) -> None:
+            pass
+
+        async def discover_all(self) -> tuple[list, list]:
+            return [], [
+                SimpleNamespace(
+                    message=f"server rejected credential {secret}",
+                )
+            ]
+
+        async def aclose(self) -> None:
+            return None
+
+    monkeypatch.setattr(desktop_backend, "MCPManager", FailedDiscoveryManager)
+    try:
+        connected = await call(
+            dispatcher,
+            "integrations.connect",
+            {
+                "integration_id": "filesystem",
+                "server_name": "local_files",
+                "transport": "stdio",
+                "command": sys.executable,
+                "args": ["-c", "pass"],
+                "credential_env": "INTEGRATION_TEST_SECRET",
+                "trusted": True,
+            },
+        )
+        result = await call(
+            dispatcher,
+            "integrations.test",
+            {"connection_id": connected["connection"]["id"]},
+        )
+        assert result["healthy"] is False
+        assert secret not in result["error"]
+        connection = backend.integrations.get_connection(connected["connection"]["id"])
+        assert connection is not None
+        assert connection["last_health"] == "unhealthy"
+        assert secret not in connection["last_error"]
+    finally:
+        await backend.aclose()
+
+
 async def test_task_create_dispatch_runs_and_persists_a_one_time_task(tmp_path: Path) -> None:
     runner = FakeRunner(reply="scheduled result")
     backend = make_backend(tmp_path, runner=runner)

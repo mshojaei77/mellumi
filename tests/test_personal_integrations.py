@@ -134,6 +134,49 @@ def test_executable_mcp_servers_require_explicit_trust(tmp_path: Path) -> None:
         store.close()
 
 
+def test_stdio_connection_names_and_arguments_are_bounded(tmp_path: Path) -> None:
+    store = IntegrationStore(tmp_path / "reactor.db")
+    try:
+        with pytest.raises(ValueError, match="server_name"):
+            store.connect(
+                "filesystem",
+                server_name="../files",
+                transport="stdio",
+                command="npx",
+                args=["-y", "@modelcontextprotocol/server-filesystem"],
+                trusted=True,
+            )
+        with pytest.raises(ValueError, match="arguments"):
+            store.connect(
+                "filesystem",
+                server_name="files",
+                transport="stdio",
+                command="npx",
+                args=["x" * 4097],
+                trusted=True,
+            )
+
+        store.connect(
+            "filesystem",
+            server_name="files",
+            transport="stdio",
+            command="npx",
+            args=["-y", "@modelcontextprotocol/server-filesystem"],
+            trusted=True,
+        )
+        with pytest.raises(ValueError, match="server name"):
+            store.connect(
+                "browser",
+                server_name="files",
+                transport="stdio",
+                command="npx",
+                args=["-y", "@playwright/mcp"],
+                trusted=True,
+            )
+    finally:
+        store.close()
+
+
 def test_registration_required_integrations_are_not_connectable(tmp_path: Path) -> None:
     store = IntegrationStore(tmp_path / "reactor.db")
     try:

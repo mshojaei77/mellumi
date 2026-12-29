@@ -16,10 +16,19 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from reactmcp.core.config import ModelProvider, ModelSettings, ReActMCPConfig, load_config
+from reactmcp.core.config import (
+    HttpServerConfig,
+    ModelProvider,
+    ModelSettings,
+    ReActMCPConfig,
+    StdioServerConfig,
+    load_config,
+)
+from reactmcp.core.security import redact_text, sanitize_text
 from reactmcp.desktop.credentials import CredentialStoreUnavailable, CredentialVault
 from reactmcp.desktop.events import approval_required
 from reactmcp.desktop.protocol import BACKEND_VERSION, event
+from reactmcp.mcp.manager import MCPManager
 from reactmcp.personal import (
     AgentTurnRunner,
     ChatService,
@@ -913,6 +922,133 @@ class Backend:
 
     async def integration_connections(self) -> list[dict[str, Any]]:
         return self.integrations.list_connections()
+
+    async def integration_connect(
+        self,
+        *,
+        integration_id: str,
+        server_name: str,
+        transport: str,
+        command: str | None,
+        args: list[str],
+        url: str | None,
+        headers_env: dict[str, str],
+        credential_env: str,
+        trusted: bool,
+        display_name: str | None,
+    ) -> dict[str, Any]:
+        async with self._configuration_lock:
+            if self._executions or self.tasks.list_tasks(state="running", limit=1):
+                raise ValueError("integrations cannot change while an execution is active")
+            integration = self.integrations.get_integration(integration_id)
+            if integration is None or integration["install"] != "mcp":
+                raise ValueError("only configurable MCP integrations can be connected here")
+            return self.integrations.connect(
+                integration_id,
+                server_name=server_name,
+                transport=transport,  # type: ignore[arg-type]
+                command=command,
+                args=args,
+                url=url,
+                headers_env=headers_env,
+                credential_env=credential_env,
+                trusted=trusted,
+                enabled=False,
+                display_name=display_name,
+            )
+
+    def _integration_server_config(self, connection: dict[str, Any]) -> Any:
+        if connection["transport"] == "stdio":
+            env: dict[str, str] = {}
+            credential_env = connection["credential_env"]
+            if credential_env:
+                credential = self._runtime_env.get(credential_env)
+                if not credential:
+                    raise ValueError(f"Missing credential environment variable {credential_env}")
+                env[credential_env] = credential
+            return StdioServerConfig(
+                command=connection["command"],
+                args=connection["args"],
+                env=env,
+                trusted=connection["trusted"],
+                max_retries=0,
+            )
+
+        headers: dict[str, str] = {}
+        for header, env_name in connection["headers_env"].items():
+            value = self._runtime_env.get(env_name)
+            if not value:
+                raise ValueError(f"Missing credential environment variable {env_name}")
+            headers[header] = value
+        if connection["credential_env"]:
+            raise ValueError("HTTP credentials must use headers_env")
+        return HttpServerConfig(
+            url=connection["url"],
+            headers=headers,
+            trusted=connection["trusted"],
+            max_retries=0,
+        )
+
+    def _integration_error(self, connection: dict[str, Any], message: str) -> str:
+        env_names = [connection["credential_env"]]
+        env_names.extend(connection["headers_env"].values())
+        secrets = [value for name in env_names if name and (value := self._runtime_env.get(name))]
+        cleaned, _ = sanitize_text(message, max_chars=500)
+        return redact_text(cleaned, extra_secrets=secrets)
+
+    async def integration_test(self, connection_id: str) -> dict[str, Any]:
+        connection = self.integrations.get_connection(connection_id)
+        if connection is None:
+            raise ValueError(f"unknown integration connection: {connection_id}")
+        manager: MCPManager | None = None
+        try:
+            config = self._integration_server_config(connection)
+            manager = MCPManager({connection["server_name"]: config})
+            tools, failures = await asyncio.wait_for(manager.discover_all(), timeout=20)
+            if failures:
+                error = self._integration_error(connection, failures[0].message)
+                self.integrations.record_health(connection_id, False, error=error)
+                return {
+                    "connection_id": connection_id,
+                    "healthy": False,
+                    "error": error,
+                    "tool_count": 0,
+                    "tools": [],
+                    "tools_truncated": False,
+                }
+            self.integrations.record_health(connection_id, True)
+            public_tools = [
+                {
+                    "id": tool.id,
+                    "name": tool.name[:256],
+                    "description": self._integration_error(connection, tool.description)[:500],
+                }
+                for tool in tools[:100]
+            ]
+            return {
+                "connection_id": connection_id,
+                "healthy": True,
+                "error": None,
+                "tool_count": len(tools),
+                "tools": public_tools,
+                "tools_truncated": len(tools) > len(public_tools),
+            }
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            error = self._integration_error(connection, f"{type(exc).__name__}: {exc}")
+            self.integrations.record_health(connection_id, False, error=error)
+            return {
+                "connection_id": connection_id,
+                "healthy": False,
+                "error": error,
+                "tool_count": 0,
+                "tools": [],
+                "tools_truncated": False,
+            }
+        finally:
+            if manager is not None:
+                await manager.aclose()
 
     async def set_connection_enabled(self, connection_id: str, enabled: bool) -> bool:
         return self.integrations.set_enabled(connection_id, enabled)

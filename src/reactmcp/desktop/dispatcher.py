@@ -73,6 +73,8 @@ class Dispatcher:
         self.register("approval.respond", self._approval_respond)
         self.register("integrations.catalog", self._integrations_catalog)
         self.register("integrations.connections", self._integrations_connections)
+        self.register("integrations.connect", self._integrations_connect)
+        self.register("integrations.test", self._integrations_test)
         self.register("integrations.set_enabled", self._integrations_set_enabled)
 
     # ------------------------------------------------------------------
@@ -435,6 +437,58 @@ class Dispatcher:
 
     async def _integrations_connections(self, params: dict[str, Any]) -> dict[str, Any]:
         return {"connections": await self._backend.integration_connections()}
+
+    async def _integrations_connect(self, params: dict[str, Any]) -> dict[str, Any]:
+        integration_id = self._require_str(params, "integration_id")
+        server_name = self._require_str(params, "server_name")
+        transport = params.get("transport", "stdio")
+        if transport not in {"stdio", "streamable_http"}:
+            raise InvalidParams("transport must be stdio or streamable_http")
+        command = params.get("command")
+        url = params.get("url")
+        credential_env = params.get("credential_env", "")
+        display_name = params.get("display_name")
+        for name, value in (
+            ("command", command),
+            ("url", url),
+            ("credential_env", credential_env),
+            ("display_name", display_name),
+        ):
+            if value is not None and not isinstance(value, str):
+                raise InvalidParams(f"{name} must be a string")
+        args = params.get("args", [])
+        if (
+            not isinstance(args, list)
+            or any(not isinstance(value, str) for value in args)
+            or len(args) > 64
+        ):
+            raise InvalidParams("args must be an array of at most 64 strings")
+        headers_env = params.get("headers_env", {})
+        if not isinstance(headers_env, dict) or any(
+            not isinstance(header, str) or not isinstance(name, str)
+            for header, name in headers_env.items()
+        ):
+            raise InvalidParams("headers_env must map header names to environment names")
+        trusted = params.get("trusted", False)
+        if not isinstance(trusted, bool):
+            raise InvalidParams("trusted must be a boolean")
+        connection = await self._backend.integration_connect(
+            integration_id=integration_id,
+            server_name=server_name,
+            transport=transport,
+            command=command,
+            args=args,
+            url=url,
+            headers_env=headers_env,
+            credential_env=credential_env,
+            trusted=trusted,
+            display_name=display_name,
+        )
+        return {"connection": connection}
+
+    async def _integrations_test(self, params: dict[str, Any]) -> dict[str, Any]:
+        connection_id = self._require_str(params, "connection_id")
+        return await self._backend.integration_test(connection_id)
 
     async def _integrations_set_enabled(self, params: dict[str, Any]) -> dict[str, Any]:
         connection_id = self._require_str(params, "connection_id")
