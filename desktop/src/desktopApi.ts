@@ -1,6 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { decodeDesktopEvent, type DesktopEvent, type ProviderStatus } from "./desktopProtocol";
+import {
+  decodeDesktopEvent,
+  type ApprovalRequestView,
+  type DesktopEvent,
+  type ProviderStatus,
+} from "./desktopProtocol";
 import type { TaskSchedule } from "./taskSchedule";
 
 export interface Conversation {
@@ -434,6 +439,29 @@ export async function cancelChat(executionId: string): Promise<boolean> {
     throw new Error("The backend returned an invalid cancellation response.");
   }
   return value.cancelled;
+}
+
+export async function respondToApproval(
+  request: ApprovalRequestView,
+  approved: boolean,
+): Promise<void> {
+  const result = record(
+    await rpc<unknown>("approval.respond", {
+      request_id: request.requestId,
+      execution_id: request.executionId,
+      operation_fingerprint: request.operationFingerprint,
+      policy_revision: request.policyRevision,
+      approved,
+    }),
+    "approval response",
+  );
+  if (
+    result.request_id !== request.requestId ||
+    typeof result.approved !== "boolean" ||
+    !["approved", "denied", "expired"].includes(String(result.state))
+  ) {
+    throw new Error("The backend returned an invalid approval response.");
+  }
 }
 
 export async function listTasks(): Promise<DesktopTask[]> {

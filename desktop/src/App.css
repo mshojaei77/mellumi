@@ -1457,6 +1457,191 @@ textarea:focus-visible,
   }
 }
 
+.approval-dialog {
+  width: min(620px, calc(100vw - 32px));
+  max-width: 620px;
+  max-height: min(84dvh, 840px);
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid #d5d4ce;
+  border-radius: 14px;
+  color: var(--ink);
+  background: #fffefa;
+  box-shadow: 0 24px 80px rgb(22 28 30 / 24%);
+}
+
+.approval-dialog::backdrop {
+  background: rgb(25 31 33 / 52%);
+  backdrop-filter: blur(2px);
+}
+
+.approval-dialog-heading {
+  padding: 22px 24px 17px;
+  border-bottom: 1px solid var(--line);
+}
+
+.approval-eyebrow {
+  margin: 0 0 4px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.approval-dialog-heading h2 {
+  margin: 0;
+  font-size: 21px;
+  letter-spacing: -0.035em;
+}
+
+.approval-dialog-heading > p:last-child {
+  margin: 5px 0 0;
+  color: var(--muted);
+}
+
+.approval-list {
+  max-height: calc(84dvh - 105px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.approval-card {
+  padding: 20px 24px 23px;
+}
+
+.approval-card + .approval-card {
+  border-top: 1px solid var(--line);
+}
+
+.approval-card-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.approval-card-heading h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.approval-target,
+.approval-description {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.approval-risk {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border: 1px solid #e8c5b9;
+  border-radius: 999px;
+  color: var(--accent-dark);
+  background: #fff5f0;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.approval-reason {
+  margin: 15px 0 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.approval-metadata {
+  display: flex;
+  gap: 28px;
+  margin: 15px 0 0;
+}
+
+.approval-metadata div {
+  display: grid;
+  gap: 1px;
+}
+
+.approval-metadata dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.approval-metadata dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.approval-preview {
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f7f6f2;
+}
+
+.approval-preview summary {
+  min-height: 40px;
+  padding: 9px 12px;
+  cursor: pointer;
+  color: #414b4e;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.approval-preview-note {
+  margin: 0;
+  padding: 0 12px 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.approval-preview pre {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  padding: 0 12px 12px;
+  color: #384246;
+  font: 11px/1.5 "Cascadia Code", Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.approval-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 18px;
+}
+
+.approval-actions button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.approval-actions button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.approval-deny {
+  border-color: var(--line) !important;
+  background: #fffefa;
+}
+
+.approval-allow {
+  color: white;
+  background: var(--accent);
+}
+
+.approval-allow:hover:not(:disabled) {
+  background: var(--accent-dark);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

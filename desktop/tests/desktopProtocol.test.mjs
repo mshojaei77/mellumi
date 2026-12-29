@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   chatDeltaDisposition,
+  decodeApprovalRequest,
   decodeChatDelta,
   decodeDesktopEvent,
   providerReadiness,
@@ -111,6 +112,69 @@ test("chat delta sequence tracking accepts the next item and detects duplicates 
   assert.equal(chatDeltaDisposition(1, 1), "duplicate");
   assert.equal(chatDeltaDisposition(1, 0), "duplicate");
   assert.equal(chatDeltaDisposition(1, 3), "gap");
+});
+
+test("decodes operation-bound approval events and rejects malformed identities", () => {
+  const approvalEvent = {
+    protocol_version: 1,
+    type: "event",
+    event: "approval.required",
+    id: "request-1",
+    payload: {
+      request_id: "request-1",
+      execution_id: "exec-1",
+      run_id: "exec-1",
+      tool_id: "files.write",
+      tool_name: "write",
+      description: "Write one file",
+      reason: "This operation changes a file.",
+      risk_score: 2.5,
+      target: "files",
+      estimated_cost_usd: 0.02,
+      cost_known: true,
+      operation_fingerprint: "a".repeat(64),
+      policy_revision: "b".repeat(64),
+      preview_arguments: { path: "report.md", token: "[REDACTED]" },
+      expires_at: "2026-12-29T10:02:00+00:00",
+    },
+  };
+  assert.deepEqual(decodeApprovalRequest(approvalEvent), {
+    requestId: "request-1",
+    executionId: "exec-1",
+    toolId: "files.write",
+    toolName: "write",
+    description: "Write one file",
+    reason: "This operation changes a file.",
+    riskScore: 2.5,
+    target: "files",
+    estimatedCostUsd: 0.02,
+    costKnown: true,
+    operationFingerprint: "a".repeat(64),
+    policyRevision: "b".repeat(64),
+    previewArguments: { path: "report.md", token: "[REDACTED]" },
+    expiresAt: "2026-12-29T10:02:00+00:00",
+  });
+  assert.equal(
+    decodeApprovalRequest({
+      ...approvalEvent,
+      payload: { ...approvalEvent.payload, execution_id: "another-run" },
+    }),
+    null,
+  );
+  assert.equal(
+    decodeApprovalRequest({
+      ...approvalEvent,
+      payload: { ...approvalEvent.payload, operation_fingerprint: "invalid" },
+    }),
+    null,
+  );
+  assert.equal(
+    decodeApprovalRequest({
+      ...approvalEvent,
+      payload: { ...approvalEvent.payload, preview_arguments: [] },
+    }),
+    null,
+  );
 });
 
 test("requires configured credentials but permits local models without an API key", () => {

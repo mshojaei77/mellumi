@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import {
   approveTask,
   cancelChat,
@@ -22,6 +22,7 @@ import {
   rejectTask,
   resumeTask,
   retryTask,
+  respondToApproval,
   saveProviderCredential,
   sendChat,
   subscribeToDesktopEvents,
@@ -38,8 +39,10 @@ import {
 import type { TaskSchedule } from "./taskSchedule";
 import {
   chatDeltaDisposition,
+  decodeApprovalRequest,
   decodeChatDelta,
   providerReadiness,
+  type ApprovalRequestView,
   type DesktopEvent,
   type ProviderStatus,
 } from "./desktopProtocol";
@@ -83,6 +86,8 @@ function App() {
   const [activeConversationId, setActiveConversationId] = createSignal<string>();
   const [messages, setMessages] = createSignal<ChatMessage[]>([]);
   const [streamedReply, setStreamedReply] = createSignal("");
+  const [pendingApprovals, setPendingApprovals] = createSignal<ApprovalRequestView[]>([]);
+  const [approvalResponding, setApprovalResponding] = createSignal<string>();
   const [draft, setDraft] = createSignal("");
   const [execution, setExecution] = createSignal<ActiveExecution>();
   const [activity, setActivity] = createSignal("");
@@ -121,6 +126,7 @@ function App() {
   let activitySequence = 0;
   let taskRefreshInProgress = false;
   let previousTaskStates = new Map<string, string>();
+  let approvalDialog: HTMLDialogElement | undefined;
 
   const readiness = () => {
     const status = providerStatus();
@@ -162,6 +168,20 @@ function App() {
     );
   }
 
+  function clearExecutionApprovals(executionId: string): void {
+    const clearedIds = new Set(
+      pendingApprovals()
+        .filter((request) => request.executionId === executionId)
+        .map((request) => request.requestId),
+    );
+    setPendingApprovals((current) =>
+      current.filter((request) => request.executionId !== executionId),
+    );
+    setApprovalResponding((current) =>
+      current && clearedIds.has(current) ? undefined : current,
+    );
+  }
+
   createEffect(() => {
     const isOpen = mobileHistoryOpen();
     if (window.innerWidth <= 700 && isOpen !== previousHistoryOpen) {
@@ -185,6 +205,19 @@ function App() {
       onCleanup(() => window.clearInterval(interval));
     }
     if (view === "integrations") void refreshIntegrations();
+  });
+
+  createEffect(() => {
+    const hasApprovals = pendingApprovals().length > 0;
+    if (!approvalDialog) return;
+    if (hasApprovals && !approvalDialog.open) {
+      approvalDialog.showModal();
+      queueMicrotask(() =>
+        approvalDialog?.querySelector<HTMLButtonElement>("[data-approval-deny]")?.focus(),
+      );
+    } else if (!hasApprovals && approvalDialog.open) {
+      approvalDialog.close();
+    }
   });
 
   async function refreshTasks(): Promise<void> {
@@ -327,9 +360,36 @@ function App() {
       void initialize();
       return;
     }
+    const approval = decodeApprovalRequest(event);
+    if (approval) {
+      if (approval.executionId === execution()?.id) {
+        setPendingApprovals((current) =>
+          current.some((item) => item.requestId === approval.requestId)
+            ? current
+            : [...current, approval],
+        );
+        setActivity("A tool call is waiting for your approval");
+        recordActivity("A tool call needs approval");
+      }
+      return;
+    }
+    if (event.event === "approval.resolved" && typeof event.payload.request_id === "string") {
+      const requestId = event.payload.request_id;
+      const state = event.payload.state;
+      setPendingApprovals((current) => current.filter((item) => item.requestId !== requestId));
+      setApprovalResponding((current) => (current === requestId ? undefined : current));
+      if (state === "expired") recordActivity("Tool approval expired");
+      else if (state === "denied") recordActivity("Tool call denied");
+      else if (state === "approved") recordActivity("Tool call approved");
+      return;
+    }
     if (event.event === "chat.started") recordActivity("Response started");
     if (event.event === "chat.completed") recordActivity("Response completed");
-    if (event.event === "chat.cancelled") recordActivity("Response stopped");
+    if (event.event === "chat.cancelled") {
+      recordActivity("Response stopped");
+      const cancelledExecutionId = event.payload.execution_id;
+      if (typeof cancelledExecutionId === "string") clearExecutionApprovals(cancelledExecutionId);
+    }
     if (event.event === "chat.failed") recordActivity("Response failed");
     if (
       event.event === "chat.activity" &&
@@ -507,6 +567,29 @@ function App() {
       if (!disposed) setError(`Could not save preferences: ${errorText(failure)}`);
     } finally {
       if (!disposed) setSettingsSaving(false);
+    }
+  }
+
+  async function respondToPendingApproval(
+    request: ApprovalRequestView,
+    approved: boolean,
+  ): Promise<void> {
+    if (approvalResponding()) return;
+    setApprovalResponding(request.requestId);
+    try {
+      await respondToApproval(request, approved);
+      setPendingApprovals((current) =>
+        current.filter((item) => item.requestId !== request.requestId),
+      );
+    } catch (failure) {
+      if (!disposed) {
+        setPendingApprovals((current) =>
+          current.filter((item) => item.requestId !== request.requestId),
+        );
+        setError(`Could not send this approval response: ${errorText(failure)}`);
+      }
+    } finally {
+      if (!disposed) setApprovalResponding(undefined);
     }
   }
 
@@ -834,6 +917,7 @@ function App() {
     setError("");
     setActivity("");
     setStreamedReply("");
+    setPendingApprovals([]);
     setMessages([
       ...previousMessages,
       {
@@ -918,6 +1002,7 @@ function App() {
       }
     } finally {
       if (!disposed) {
+        clearExecutionApprovals(executionId);
         setExecution(undefined);
         setActivity("");
         setStreamedReply("");
@@ -1241,6 +1326,90 @@ function App() {
             onRefreshProvider={() => void refreshProviderStatus()}
           />
         </Show>
+        <dialog
+          ref={(element) => {
+            approvalDialog = element;
+          }}
+          class="approval-dialog"
+          aria-labelledby="approval-dialog-title"
+          onCancel={(event) => {
+            event.preventDefault();
+            const first = pendingApprovals()[0];
+            if (first) void respondToPendingApproval(first, false);
+          }}
+        >
+          <div class="approval-dialog-heading">
+            <p class="approval-eyebrow">Tool approval</p>
+            <h2 id="approval-dialog-title">Review before ReActor continues</h2>
+            <p>Nothing will run until you choose Allow once.</p>
+          </div>
+          <div class="approval-list">
+            <For each={pendingApprovals()}>
+              {(request) => (
+                <article class="approval-card" aria-describedby={`approval-reason-${request.requestId}`}>
+                  <div class="approval-card-heading">
+                    <div>
+                      <h3>{request.toolName}</h3>
+                      <p class="approval-target">{request.target} · {request.toolId}</p>
+                    </div>
+                    <span class="approval-risk">
+                      {request.riskScore === null
+                        ? "Risk unscored"
+                        : `Risk ${request.riskScore.toFixed(1)}`}
+                    </span>
+                  </div>
+                  <p id={`approval-reason-${request.requestId}`} class="approval-reason">
+                    {request.reason}
+                  </p>
+                  <Show when={request.description}>
+                    <p class="approval-description">{request.description}</p>
+                  </Show>
+                  <dl class="approval-metadata">
+                    <div>
+                      <dt>Estimated cost</dt>
+                      <dd>
+                        {request.costKnown
+                          ? `$${request.estimatedCostUsd.toFixed(4)}`
+                          : "Unknown"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Expires</dt>
+                      <dd>{new Date(request.expiresAt).toLocaleTimeString()}</dd>
+                    </div>
+                  </dl>
+                  <details class="approval-preview">
+                    <summary>Arguments to be sent</summary>
+                    <p class="approval-preview-note">
+                      Secret fields and known credentials are hidden here; the tool receives the
+                      original values.
+                    </p>
+                    <pre>{JSON.stringify(request.previewArguments, null, 2)}</pre>
+                  </details>
+                  <div class="approval-actions">
+                    <button
+                      data-approval-deny
+                      class="approval-deny"
+                      type="button"
+                      disabled={Boolean(approvalResponding())}
+                      onClick={() => void respondToPendingApproval(request, false)}
+                    >
+                      {approvalResponding() === request.requestId ? "Sending…" : "Deny"}
+                    </button>
+                    <button
+                      class="approval-allow"
+                      type="button"
+                      disabled={Boolean(approvalResponding())}
+                      onClick={() => void respondToPendingApproval(request, true)}
+                    >
+                      {approvalResponding() === request.requestId ? "Sending…" : "Allow once"}
+                    </button>
+                  </div>
+                </article>
+              )}
+            </For>
+          </div>
+        </dialog>
       </main>
     </div>
   );

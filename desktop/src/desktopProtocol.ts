@@ -38,8 +38,86 @@ export interface ChatDelta {
 
 export type ChatDeltaDisposition = "accept" | "duplicate" | "gap";
 
+export interface ApprovalRequestView {
+  requestId: string;
+  executionId: string;
+  toolId: string;
+  toolName: string;
+  description: string;
+  reason: string;
+  riskScore: number | null;
+  target: string;
+  estimatedCostUsd: number;
+  costKnown: boolean;
+  operationFingerprint: string;
+  policyRevision: string;
+  previewArguments: Record<string, unknown>;
+  expiresAt: string;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function boundedString(value: unknown, maximum: number): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= maximum;
+}
+
+export function decodeApprovalRequest(event: DesktopEvent): ApprovalRequestView | null {
+  if (event.event !== "approval.required") return null;
+  const payload = event.payload;
+  const requestId = payload.request_id;
+  const executionId = payload.execution_id;
+  const runId = payload.run_id;
+  const operationFingerprint = payload.operation_fingerprint;
+  const policyRevision = payload.policy_revision;
+  const riskScore = payload.risk_score;
+  const estimatedCostUsd = payload.estimated_cost_usd;
+  const expiresAt = payload.expires_at;
+  if (
+    !boundedString(requestId, 128) ||
+    event.id !== requestId ||
+    !boundedString(executionId, 128) ||
+    runId !== executionId ||
+    !boundedString(payload.tool_id, 256) ||
+    !boundedString(payload.tool_name, 128) ||
+    typeof payload.description !== "string" ||
+    payload.description.length > 800 ||
+    typeof payload.reason !== "string" ||
+    payload.reason.length > 800 ||
+    !boundedString(payload.target, 128) ||
+    typeof estimatedCostUsd !== "number" ||
+    !Number.isFinite(estimatedCostUsd) ||
+    estimatedCostUsd < 0 ||
+    typeof payload.cost_known !== "boolean" ||
+    typeof operationFingerprint !== "string" ||
+    !/^[0-9a-f]{64}$/.test(operationFingerprint) ||
+    typeof policyRevision !== "string" ||
+    !/^[0-9a-f]{64}$/.test(policyRevision) ||
+    !isRecord(payload.preview_arguments) ||
+    !boundedString(expiresAt, 64) ||
+    !Number.isFinite(Date.parse(expiresAt)) ||
+    (riskScore !== null &&
+      (typeof riskScore !== "number" || !Number.isFinite(riskScore)))
+  ) {
+    return null;
+  }
+  return {
+    requestId,
+    executionId,
+    toolId: payload.tool_id,
+    toolName: payload.tool_name,
+    description: payload.description,
+    reason: payload.reason,
+    riskScore,
+    target: payload.target,
+    estimatedCostUsd,
+    costKnown: payload.cost_known,
+    operationFingerprint,
+    policyRevision,
+    previewArguments: payload.preview_arguments,
+    expiresAt,
+  };
 }
 
 export function decodeDesktopEvent(value: unknown): DesktopEvent | null {
