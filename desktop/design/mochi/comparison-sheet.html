@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mochi character concepts</title>
+    <style>
+      :root {
+        color: #302a37;
+        background: #f0efec;
+        font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        min-width: 320px;
+        margin: 0;
+        padding: 38px;
+      }
+
+      header {
+        display: flex;
+        align-items: end;
+        justify-content: space-between;
+        gap: 24px;
+        max-width: 1512px;
+        margin: 0 auto 26px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 30px;
+        font-weight: 680;
+        letter-spacing: -0.035em;
+      }
+
+      header p {
+        max-width: 510px;
+        margin: 7px 0 0;
+        color: #69656d;
+        font-size: 14px;
+      }
+
+      .gate {
+        flex: 0 0 auto;
+        padding: 9px 13px;
+        border: 1px solid #d5d0ca;
+        border-radius: 999px;
+        color: #514d55;
+        background: #f8f7f4;
+        font-size: 12px;
+        font-weight: 620;
+      }
+
+      .matrix {
+        display: grid;
+        grid-template-columns: 116px repeat(3, minmax(0, 1fr));
+        gap: 12px;
+        max-width: 1512px;
+        margin: 0 auto;
+      }
+
+      .corner {
+        display: flex;
+        align-items: end;
+        padding: 0 0 11px 3px;
+        color: #6a6670;
+        font-size: 12px;
+      }
+
+      .concept-heading {
+        min-height: 76px;
+        padding: 13px 15px 11px;
+        border-bottom: 1px solid #d6d2cc;
+      }
+
+      .concept-heading h2 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+      }
+
+      .concept-heading p {
+        margin: 5px 0 0;
+        color: #706c74;
+        font-size: 12px;
+        line-height: 1.4;
+      }
+
+      .background-heading {
+        display: flex;
+        align-items: start;
+        justify-content: center;
+        padding-top: 21px;
+        color: #5e5962;
+        font-size: 12px;
+        font-weight: 620;
+        text-align: center;
+      }
+
+      .sample {
+        min-height: 388px;
+        overflow: hidden;
+        padding: 10px;
+        border: 1px solid #d8d3cd;
+        border-radius: 14px;
+        color: #302a37;
+      }
+
+      .sample[data-background="light"] {
+        background: #fbfaf7;
+      }
+
+      .sample[data-background="warm"] {
+        background: #e7ddcf;
+      }
+
+      .sample[data-background="dark"] {
+        border-color: #3b3b40;
+        color: #f5f1e9;
+        background: #24252b;
+      }
+
+      .hero-stage {
+        display: flex;
+        height: 260px;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+      }
+
+      .hero-stage img {
+        display: block;
+        width: 240px;
+        height: 240px;
+      }
+
+      .hero-stage::after {
+        color: inherit;
+        content: "240 px";
+        font-size: 10px;
+        line-height: 1;
+        opacity: 0.76;
+      }
+
+      .scale-checks {
+        display: flex;
+        min-height: 112px;
+        align-items: end;
+        justify-content: center;
+        gap: 27px;
+        padding: 5px 0 0;
+        border-top: 1px solid rgb(48 42 55 / 12%);
+      }
+
+      .sample[data-background="dark"] .scale-checks {
+        border-top-color: rgb(245 241 233 / 16%);
+      }
+
+      figure {
+        display: grid;
+        min-width: 32px;
+        justify-items: center;
+        gap: 4px;
+        margin: 0;
+      }
+
+      figure img {
+        display: block;
+        flex: 0 0 auto;
+      }
+
+      figcaption {
+        color: inherit;
+        font-size: 10px;
+        line-height: 1;
+        opacity: 0.76;
+      }
+
+      .closing-note {
+        max-width: 1512px;
+        margin: 19px auto 0;
+        color: #6a6670;
+        font-size: 12px;
+      }
+
+      @media (max-width: 980px) {
+        body {
+          padding: 24px;
+        }
+
+        header {
+          align-items: start;
+          flex-direction: column;
+        }
+
+        .matrix {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+
+        .corner,
+        .background-heading {
+          display: none;
+        }
+
+        .concept-heading {
+          min-height: 82px;
+        }
+      }
+
+      @media (max-width: 680px) {
+        .matrix {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .concept-heading {
+          min-height: 0;
+          padding: 18px 4px 8px;
+        }
+
+        .sample {
+          min-height: 364px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Mochi, in three forms</h1>
+        <p>Silhouette and small-size checks on three surfaces. Each study is shown at its intended display size.</p>
+      </div>
+      <div class="gate">Concept review · none selected</div>
+    </header>
+
+    <main class="matrix" aria-label="Mochi concept comparison by background">
+      <div class="corner">Surface</div>
+      <section class="concept-heading" aria-label="Softfold concept">
+        <h2>Softfold</h2>
+        <p>Low, tucked cushion</p>
+      </section>
+      <section class="concept-heading" aria-label="Bellflower concept">
+        <h2>Bellflower</h2>
+        <p>Fluted hanging form</p>
+      </section>
+      <section class="concept-heading" aria-label="Kitefold concept">
+        <h2>Kitefold</h2>
+        <p>Three-plane paper form</p>
+      </section>
+
+      <div class="background-heading">Light</div>
+      <article class="sample" data-background="light" aria-label="Softfold on a light background">
+        <div class="hero-stage">
+          <img src="./concepts/softfold.svg" alt="Softfold, a broad folded cushion with a tucked iris corner" width="240" height="240" data-size="240" />
+        </div>
+        <div class="scale-checks" aria-label="Smaller sizes">
+          <figure><img src="./concepts/softfold.svg" alt="" width="112" height="112" data-size="112" /><figcaption>112 px</figcaption></figure>
+          <figure><img src="./concepts/softfold.svg" alt="" width="64" height="64" data-size="64" /><figcaption>64 px</figcaption></figure>
+          <figure><img src="./concepts/softfold.svg" alt="" width="32" height="32" data-size="32" /><figcaption>32 px</figcaption></figure>
+        </div>
+      </article>
+      <article class="sample" data-background="light" aria-label="Bellflower on a light background">
+        <div class="hero-stage">
+          <img src="./concepts/bellflower.svg" alt="Bellflower, a fluted hanging bell with a small top loop" width="240" height="240" data-size="240" />
+        </div>
+        <div class="scale-checks" aria-label="Smaller sizes">
+          <figure><img src="./concepts/bellflower.svg" alt="" width="112" height="112" data-size="112" /><figcaption>112 px</figcaption></figure>
+          <figure><img src="./concepts/bellflower.svg" alt="" width="64" height="64" data-size="64" /><figcaption>64 px</figcaption></figure>
+          <figure><img src="./concepts/bellflower.svg" alt="" width="32" height="32" data-size="32" /><figcaption>32 px</figcaption></figure>
+        </div>
+      </article>
+      <article class="sample" data-background="light" aria-label="Kitefold on a light background">
+        <div class="hero-stage">
+          <img src="./concepts/kitefold.svg" alt="Kitefold, an angular folded-paper companion" width="240" height="240" data-size="240" />
+        </div>
+        <div class="scale-checks" aria-label="Smaller sizes">
+          <figure><img src="./concepts/kitefold.svg" alt="" width="112" height="112" data-size="112" /><figcaption>112 px</figcaption></figure>
+          <figure><img src="./concepts/kitefold.svg" alt="" width="64" height="64" data-size="64" /><figcaption>64 px</figcaption></figure>
+          <figure><img src="./concepts/kitefold.svg" alt="" width="32" height="32" data-size="32" /><figcaption>32 px</figcaption></figure>
+        </div>
+      </article>
+
+      <div class="background-heading">Warm neutral</div>
+      <article class="sample" data-background="warm" aria-label="Softfold on a warm-neutral background">
+        <div class="hero-stage">
+          <img src="./concepts/softfold.svg" alt="Softfold, a broad folded cushion with a tucked iris corner" width="240" height="240" data-size="240" />
+        </div>
+        <div class="scale-checks" aria-label="Smaller sizes">
+          <figure><img src="./concepts/softfold.svg" alt="" width="112" height="112" data-size="112" /><figcaption>112 px</figcaption></figure>
+          <figure><img src="./concepts/softfold.svg" alt="" width="64" height="64" data-size="64" /><figcaption>64 px</figcaption></figure>
+          <figure><img src="./concepts/softfold.svg" alt="" width="32" height="32" data-size="32" /><figcaption>32 px</figcaption></figure>
+        </div>
+      </article>
+      <article class="sample" data-background="warm" aria-label="Bellflower on a warm-neutral background">
+        <div class="hero-stage">
+          <img src="./concepts/bellflower.svg" alt="Bellflower, a fluted hanging bell with a small top loop" width="240" height="240" data-size="240" />
+        </div>
+        <div class="scale-checks" aria-label="Smaller sizes">
+          <figure><img src="./concepts/bellflower.svg" alt="" width="112" height="112" data-size="112" /><figcaption>112 px</figcaption></figure>
+          <figure><img src="./concepts/bellflower.svg" alt="" width="64" height="64" data-size="64" /><figcaption>64 px</figcaption></figure>
+          <figure><img src="./concepts/bellflower.svg" alt="" width="32" height="32" data-size="32" /><figcaption>32 px</figcaption></figure>
+        </div>
+      </article>
+      <article class="sample" data-background="warm" aria-label="Kitefold on a warm-neutral background">
+        <div class="hero-stage">
+          <img src="./concepts/kitefold.svg" alt="Kitefold, an angular folded-paper companion" width="240" height="240" data-size="240" />
+        </div>
+        <div class="scale-checks" aria-label="Smaller sizes">
+          <figure><img src="./concepts/kitefold.svg" alt="" width="112" height="112" data-size="112" /><figcaption>112 px</figcaption></figure>
+          <figure><img src="./concepts/kitefold.svg" alt="" width="64" height="64" data-size="64" /><figcaption>64 px</figcaption></figure>
+          <figure><img src="./concepts/kitefold.svg" alt="" width="32" height="32" data-size="32" /><figcaption>32 px</figcaption></figure>
+        </div>
+      </article>
+
+      <div class="background-heading">Dark</div>
+      <article class="sample" data-background="dark" aria-label="Softfold on a dark background">
+        <div class="hero-stage">
+          <img src="./concepts/softfold.svg" alt="Softfold, a broad folded cushion with a tucked iris corner" width="240" height="240" data-size="240" />
+        </div>
+        <div class="scale-checks" aria-label="Smaller sizes">
+          <figure><img src="./concepts/softfold.svg" alt="" width="112" height="112" data-size="112" /><figcaption>112 px</figcaption></figure>
+          <figure><img src="./concepts/softfold.svg" alt="" width="64" height="64" data-size="64" /><figcaption>64 px</figcaption></figure>
+          <figure><img src="./concepts/softfold.svg" alt="" width="32" height="32" data-size="32" /><figcaption>32 px</figcaption></figure>
+        </div>
+      </article>
+      <article class="sample" data-background="dark" aria-label="Bellflower on a dark background">
+        <div class="hero-stage">
+          <img src="./concepts/bellflower.svg" alt="Bellflower, a fluted hanging bell with a small top loop" width="240" height="240" data-size="240" />
+        </div>
+        <div class="scale-checks" aria-label="Smaller sizes">
+          <figure><img src="./concepts/bellflower.svg" alt="" width="112" height="112" data-size="112" /><figcaption>112 px</figcaption></figure>
+          <figure><img src="./concepts/bellflower.svg" alt="" width="64" height="64" data-size="64" /><figcaption>64 px</figcaption></figure>
+          <figure><img src="./concepts/bellflower.svg" alt="" width="32" height="32" data-size="32" /><figcaption>32 px</figcaption></figure>
+        </div>
+      </article>
+      <article class="sample" data-background="dark" aria-label="Kitefold on a dark background">
+        <div class="hero-stage">
+          <img src="./concepts/kitefold.svg" alt="Kitefold, an angular folded-paper companion" width="240" height="240" data-size="240" />
+        </div>
+        <div class="scale-checks" aria-label="Smaller sizes">
+          <figure><img src="./concepts/kitefold.svg" alt="" width="112" height="112" data-size="112" /><figcaption>112 px</figcaption></figure>
+          <figure><img src="./concepts/kitefold.svg" alt="" width="64" height="64" data-size="64" /><figcaption>64 px</figcaption></figure>
+          <figure><img src="./concepts/kitefold.svg" alt="" width="32" height="32" data-size="32" /><figcaption>32 px</figcaption></figure>
+        </div>
+      </article>
+    </main>
+    <p class="closing-note">All artwork is local, editable SVG. These are design proposals, not a selected or production-ready character.</p>
+  </body>
+</html>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240" role="img" aria-labelledby="title description">
+  <title id="title">Mochi concept: Bellflower</title>
+  <desc id="description">A tall, softly fluted hanging bell with a small top loop and a recessed face.</desc>
+  <g class="bellflower">
+    <path class="bellflower-loop" d="M104 54V43c0-10 7-17 16-17s16 7 16 17v11" fill="none" stroke="#806D97" stroke-linecap="round" stroke-width="7"/>
+    <path class="bellflower-shell" d="M98 55c-24 8-39 30-39 59v42c0 23 17 40 40 40h42c23 0 40-17 40-40v-42c0-29-15-51-39-59-6-2-13-3-22-3s-16 1-22 3Z" fill="#D8C8B2" stroke="#806D97" stroke-linecap="round" stroke-linejoin="round" stroke-width="6"/>
+    <path class="bellflower-flute bellflower-flute-left" d="M91 77c-12 17-15 43-12 76 1 11 4 22 9 31" fill="none" stroke="#8B79A8" stroke-linecap="round" stroke-width="7"/>
+    <path class="bellflower-flute bellflower-flute-right" d="M149 77c12 17 15 43 12 76-1 11-4 22-9 31" fill="none" stroke="#8B79A8" stroke-linecap="round" stroke-width="7"/>
+    <path class="bellflower-rim" d="M61 111c34 11 84 11 118 0" fill="none" stroke="#302A37" stroke-linecap="round" stroke-width="5"/>
+    <g class="bellflower-face" fill="#302A37">
+      <ellipse cx="103" cy="132" rx="5.5" ry="7"/>
+      <ellipse cx="137" cy="132" rx="5.5" ry="7"/>
+      <path d="M113 151c4 5 10 5 14 0" fill="none" stroke="#302A37" stroke-linecap="round" stroke-width="5"/>
+    </g>
+    <path class="bellflower-clapper" d="M120 196v11" stroke="#D78867" stroke-linecap="round" stroke-width="6"/>
+    <circle cx="120" cy="213" r="6" fill="#D78867" stroke="#806D97" stroke-width="4"/>
+  </g>
+</svg>

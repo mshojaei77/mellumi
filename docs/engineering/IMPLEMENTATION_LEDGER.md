@@ -57,6 +57,12 @@ Follow [AGENTS.md](../../AGENTS.md) for execution and [PLAN.md](PLAN.md) for sco
 - **Verification:** `uv run --locked --all-extras pytest tests/test_desktop_protocol.py tests/test_personal_tasks.py -q --tb=short` — **57 passed**. `pnpm --dir desktop test` — **12 passed**; `pnpm --dir desktop typecheck` and `pnpm --dir desktop build` pass.
 - **Limits and remaining:** Backend tests cover one-time execution, recurrence schedule creation, validation, approvals, retry consent and history ordering. The frontend has not been exercised through a native Tauri window; actual notifications and restart/recurrence acceptance remain.
 
+### Mochi character concept gate - 2026-12-30
+
+- **Implementation:** Added `desktop/design/mochi/CHARACTER_GUIDE.md` and three separately constructed, editable SVG proposals: Softfold, Bellflower and Kitefold. The local comparison sheet places each at 240, 112, 64 and 32 px on light, warm-neutral and dark surfaces. The artwork and review page use no external assets or network resources.
+- **Rendered evidence:** `node desktop/design/mochi/render-comparison.mjs` used local Chrome and wrote `desktop/design/mochi/comparison-sheet.png` at 1600x1576. The renderer verified 36 loaded SVG instances, exact rendered dimensions for all four sizes, and no browser errors. The resulting sheet was visually inspected.
+- **Gate and limits:** No concept has been selected. Human visual approval is required before production refinement, studio work or chat integration. This slice changes no production UI, IPC, backend behavior or package. The previously recorded WebView2 isolation issue is still unresolved; this concept preview does not exercise native Tauri.
+
 ## Phase 0 — Establish the real state
 
 | Check | Status | Evidence |

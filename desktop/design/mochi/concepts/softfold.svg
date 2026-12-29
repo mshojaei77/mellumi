@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240" role="img" aria-labelledby="title description">
+  <title id="title">Mochi concept: Softfold</title>
+  <desc id="description">A broad folded cushion with a tucked iris-colored corner and a quiet face.</desc>
+  <g class="softfold">
+    <path class="softfold-shell" d="M62 53c13-9 29-11 45-5l17 7c14-10 34-10 48 0 15 10 23 27 21 47l-5 47c-3 27-23 45-51 46l-39 1c-29 0-51-17-55-44l-7-43c-4-24 5-45 26-56Z" fill="#F3EEE6" stroke="#806D97" stroke-linecap="round" stroke-linejoin="round" stroke-width="6"/>
+    <path class="softfold-corner" d="M50 88c3-20 18-34 40-40l34 7c-18 12-29 29-34 51-16-3-29-9-40-18Z" fill="#8B79A8" stroke="#302A37" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"/>
+    <path class="softfold-crease" d="M90 106c19 7 42 8 66 2" fill="none" stroke="#302A37" stroke-linecap="round" stroke-width="5"/>
+    <g class="softfold-face" fill="#302A37">
+      <ellipse cx="101" cy="126" rx="5.5" ry="7"/>
+      <ellipse cx="143" cy="124" rx="5.5" ry="7"/>
+      <path d="M115 144c4 5 10 5 14 0" fill="none" stroke="#302A37" stroke-linecap="round" stroke-width="5"/>
+    </g>
+    <path class="softfold-lower-seam" d="M75 162c18 11 41 15 65 11" fill="none" stroke="#D78867" stroke-linecap="round" stroke-width="5"/>
+  </g>
+</svg>
