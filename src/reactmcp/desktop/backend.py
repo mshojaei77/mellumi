@@ -21,6 +21,7 @@ from reactmcp.core.config import (
     ModelProvider,
     ModelSettings,
     ReActMCPConfig,
+    ServerConfig,
     StdioServerConfig,
     load_config,
 )
@@ -199,6 +200,7 @@ class Backend:
             raise RuntimeError("backend is shutting down")
         if self._task_engine_started:
             return
+        await self._sync_runtime_integrations()
         # A previous desktop process owned every persisted "running" state.
         # Its outcome is unknown, so require explicit review before any resume.
         self.tasks.recover_stale_running(lease_seconds=0)
@@ -215,6 +217,7 @@ class Backend:
             raise RuntimeError("the configured agent runner cannot execute background tasks")
 
         async with self._configuration_lock:
+            await self._sync_runtime_integrations()
             run_task = asyncio.create_task(run(str(task["prompt"]), [], ""))
         cancel_waiter = asyncio.create_task(token.wait())
         try:
@@ -388,6 +391,7 @@ class Backend:
         async with self._configuration_lock:
             if execution_id in self._executions:
                 raise ValueError("Execution ID already active")
+            await self._sync_runtime_integrations()
             self._executions[execution_id] = task
         self._emit_event(
             "chat.activity",
@@ -957,7 +961,7 @@ class Backend:
                 display_name=display_name,
             )
 
-    def _integration_server_config(self, connection: dict[str, Any]) -> Any:
+    def _integration_server_config(self, connection: dict[str, Any]) -> ServerConfig:
         if connection["transport"] == "stdio":
             env: dict[str, str] = {}
             credential_env = connection["credential_env"]
@@ -989,12 +993,48 @@ class Backend:
             max_retries=0,
         )
 
+    def _enabled_integration_server_configs(self, *, strict: bool) -> dict[str, ServerConfig]:
+        servers: dict[str, ServerConfig] = {}
+        for connection in self.integrations.list_connections(enabled=True):
+            try:
+                server_name = connection["server_name"]
+                if server_name in servers:
+                    raise ValueError(f"duplicate integration server name {server_name!r}")
+                servers[server_name] = self._integration_server_config(connection)
+            except Exception as exc:
+                error = self._integration_error(connection, f"{type(exc).__name__}: {exc}")
+                self.integrations.record_health(connection["id"], False, error=error)
+                if strict:
+                    raise ValueError(error) from exc
+        return servers
+
     def _integration_error(self, connection: dict[str, Any], message: str) -> str:
-        env_names = [connection["credential_env"]]
-        env_names.extend(connection["headers_env"].values())
+        env_names = [connection.get("credential_env", "")]
+        env_names.extend(connection.get("headers_env", {}).values())
         secrets = [value for name in env_names if name and (value := self._runtime_env.get(name))]
         cleaned, _ = sanitize_text(message, max_chars=500)
         return redact_text(cleaned, extra_secrets=secrets)
+
+    async def _sync_runtime_integrations(self, *, strict: bool = False) -> None:
+        configure = getattr(self.chat._runner, "configure_integrations", None)
+        connections = self.integrations.list_connections(enabled=True)
+        if not callable(configure):
+            if strict and connections:
+                raise ValueError("the configured agent runner cannot register MCP connections")
+            return
+        servers = self._enabled_integration_server_configs(strict=strict)
+        try:
+            await configure(servers)
+        except Exception as exc:
+            if strict:
+                raise
+            error = self._integration_error(
+                connections[0] if connections else {},
+                f"{type(exc).__name__}: {exc}",
+            )
+            for connection in connections:
+                self.integrations.record_health(connection["id"], False, error=error)
+            await configure({})
 
     async def integration_test(self, connection_id: str) -> dict[str, Any]:
         connection = self.integrations.get_connection(connection_id)
@@ -1051,7 +1091,26 @@ class Backend:
                 await manager.aclose()
 
     async def set_connection_enabled(self, connection_id: str, enabled: bool) -> bool:
-        return self.integrations.set_enabled(connection_id, enabled)
+        if not isinstance(enabled, bool):
+            raise ValueError("enabled must be a boolean")
+        async with self._configuration_lock:
+            if self._executions or self.tasks.list_tasks(state="running", limit=1):
+                raise ValueError("integrations cannot change while an execution is active")
+            connection = self.integrations.get_connection(connection_id)
+            if connection is None:
+                return False
+            previous_enabled = connection["enabled"]
+            if previous_enabled == enabled:
+                return True
+            if not self.integrations.set_enabled(connection_id, enabled):
+                return False
+            try:
+                await self._sync_runtime_integrations(strict=enabled)
+            except Exception:
+                self.integrations.set_enabled(connection_id, previous_enabled)
+                await self._sync_runtime_integrations()
+                raise
+            return True
 
     # ------------------------------------------------------------------
     def shutdown(self) -> None:

@@ -826,6 +826,186 @@ if __name__ == "__main__":
         await backend.aclose()
 
 
+async def test_enabled_connections_are_registered_in_the_next_agent_runtime(
+    tmp_path: Path,
+) -> None:
+    config_path = write_config(tmp_path, {})
+    script = tmp_path / "runtime_integration_server.py"
+    script.write_text(
+        """
+from mcp.server.mcpserver import MCPServer
+
+server = MCPServer(name="runtime-test", version="1.0")
+
+@server.tool(name="lookup")
+def lookup(value: str) -> str:
+    return value
+
+if __name__ == "__main__":
+    server.run(transport="stdio")
+""",
+        encoding="utf-8",
+    )
+    runner = AgentTurnRunner(config_path=str(config_path), load_env_file=False)
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=str(config_path),
+        env={},
+        runner=runner,
+    )
+    try:
+        connection = await backend.integration_connect(
+            integration_id="filesystem",
+            server_name="local_files",
+            transport="stdio",
+            command=sys.executable,
+            args=[str(script)],
+            url=None,
+            headers_env={},
+            credential_env="",
+            trusted=True,
+            display_name=None,
+        )
+        assert connection["enabled"] is False
+
+        assert await backend.set_connection_enabled(connection["id"], True) is True
+        runtime = runner._ensure_runtime()
+        assert set(runtime.config.enabled_servers) == {"local_files"}
+        assert runtime.config.servers["local_files"].trusted is True
+        from reactmcp.mcp.manager import MCPManager
+
+        manager = MCPManager(runtime.config.enabled_servers, session_pool=runtime._session_pool)
+        try:
+            tools, failures = await manager.discover_all()
+            assert failures == []
+            assert [tool.id for tool in tools] == ["local_files.lookup"]
+        finally:
+            await manager.aclose()
+
+        assert await backend.set_connection_enabled(connection["id"], False) is True
+        runtime = runner._ensure_runtime()
+        assert runtime.config.enabled_servers == {}
+    finally:
+        await backend.aclose()
+
+
+async def test_enabled_connection_cannot_shadow_a_configured_server(
+    tmp_path: Path,
+) -> None:
+    config_path = write_config(
+        tmp_path,
+        {
+            "servers": {
+                "local_files": {
+                    "transport": "stdio",
+                    "command": sys.executable,
+                    "args": ["-c", "pass"],
+                    "trusted": True,
+                }
+            }
+        },
+    )
+    runner = AgentTurnRunner(config_path=str(config_path), load_env_file=False)
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=str(config_path),
+        env={},
+        runner=runner,
+    )
+    try:
+        connection = await backend.integration_connect(
+            integration_id="filesystem",
+            server_name="local_files",
+            transport="stdio",
+            command=sys.executable,
+            args=["-c", "pass"],
+            url=None,
+            headers_env={},
+            credential_env="",
+            trusted=True,
+            display_name=None,
+        )
+        with pytest.raises(ValueError, match="conflict"):
+            await backend.set_connection_enabled(connection["id"], True)
+        stored = backend.integrations.get_connection(connection["id"])
+        assert stored is not None
+        assert stored["enabled"] is False
+        assert set(runner._ensure_runtime().config.enabled_servers) == {"local_files"}
+    finally:
+        await backend.aclose()
+
+
+async def test_enabled_integration_is_restored_after_backend_restart(tmp_path: Path) -> None:
+    config_path = write_config(tmp_path, {})
+    db_path = tmp_path / "reactor.db"
+    first_runner = AgentTurnRunner(config_path=str(config_path), load_env_file=False)
+    first = Backend(db_path=db_path, config_path=str(config_path), env={}, runner=first_runner)
+    connection = await first.integration_connect(
+        integration_id="filesystem",
+        server_name="local_files",
+        transport="stdio",
+        command=sys.executable,
+        args=["-c", "pass"],
+        url=None,
+        headers_env={},
+        credential_env="",
+        trusted=True,
+        display_name=None,
+    )
+    await first.set_connection_enabled(connection["id"], True)
+    await first.aclose()
+
+    next_runner = AgentTurnRunner(config_path=str(config_path), load_env_file=False)
+    next_backend = Backend(
+        db_path=db_path,
+        config_path=str(config_path),
+        env={},
+        runner=next_runner,
+    )
+    try:
+        await next_backend.start()
+        assert set(next_runner._ensure_runtime().config.enabled_servers) == {"local_files"}
+    finally:
+        await next_backend.aclose()
+
+
+async def test_connection_enable_is_rejected_during_active_chat(tmp_path: Path) -> None:
+    backend = make_backend(tmp_path, runner=FakeRunner(delay=0.1))
+    dispatcher = Dispatcher(backend)
+    connection = await backend.integration_connect(
+        integration_id="filesystem",
+        server_name="local_files",
+        transport="stdio",
+        command=sys.executable,
+        args=["-c", "pass"],
+        url=None,
+        headers_env={},
+        credential_env="",
+        trusted=True,
+        display_name=None,
+    )
+    try:
+        send_task = asyncio.create_task(
+            call(
+                dispatcher,
+                "chat.send",
+                {"text": "wait briefly", "execution_id": "integration-lock"},
+            )
+        )
+        for _ in range(50):
+            if "integration-lock" in backend._executions:
+                break
+            await asyncio.sleep(0.001)
+        with pytest.raises(ValueError, match="while an execution is active"):
+            await backend.set_connection_enabled(connection["id"], True)
+        await send_task
+        stored = backend.integrations.get_connection(connection["id"])
+        assert stored is not None
+        assert stored["enabled"] is False
+    finally:
+        await backend.aclose()
+
+
 async def test_desktop_rejects_untrusted_mcp_launches_without_saving(
     tmp_path: Path,
 ) -> None:

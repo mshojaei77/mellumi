@@ -15,6 +15,7 @@ from reactmcp.core.config import (
     ModelProvider,
     ModelSettings,
     ReActMCPConfig,
+    ServerConfig,
 )
 from reactmcp.personal.sessions import TurnRunner
 
@@ -159,6 +160,7 @@ class AgentTurnRunner(TurnRunner):
         env: Mapping[str, str] | None = None,
         load_env_file: bool = True,
         provider_profile: Mapping[str, Any] | None = None,
+        integration_servers: Mapping[str, ServerConfig] | None = None,
     ) -> None:
         self._config_path = config_path
         self._profile = profile
@@ -168,6 +170,7 @@ class AgentTurnRunner(TurnRunner):
         self._config: Any | None = None
         self._runtime: Any | None = None
         self._provider_profile = dict(provider_profile) if provider_profile is not None else None
+        self._integration_servers = dict(integration_servers or {})
 
     @property
     def supports_streaming(self) -> bool:
@@ -179,33 +182,53 @@ class AgentTurnRunner(TurnRunner):
     def _ensure_runtime(self) -> Any:
         if self._runtime is None:
             from reactmcp.agents.runtime import AgentRuntime
-            from reactmcp.core.config import load_config
 
-            config: ReActMCPConfig | None
-            config_path = self._config_path
-            config_is_missing = (
-                not Path(config_path).is_file()
-                if config_path is not None
-                else not any(
-                    Path.cwd().joinpath(name).is_file() for name in DEFAULT_CONFIG_FILENAMES
-                )
-            )
-            config = (
-                None
-                if config_is_missing and self._provider_profile is not None
-                else load_config(
-                    config_path,
-                    env=self._env,
-                    load_env_file=self._load_env_file,
-                )
-            )
-            if self._provider_profile is not None:
-                config = apply_provider_profile(config, self._provider_profile)
+            config = self._load_runtime_config()
             if config is None:
                 raise RuntimeError("model configuration is not available")
+            config = self._with_integration_servers(config, self._integration_servers)
             self._config = config
             self._runtime = AgentRuntime(self._config, env=self._env)
         return self._runtime
+
+    def _load_runtime_config(self) -> ReActMCPConfig | None:
+        from reactmcp.core.config import load_config
+
+        config_path = self._config_path
+        config_is_missing = (
+            not Path(config_path).is_file()
+            if config_path is not None
+            else not any(Path.cwd().joinpath(name).is_file() for name in DEFAULT_CONFIG_FILENAMES)
+        )
+        config = (
+            None
+            if config_is_missing and self._provider_profile is not None
+            else load_config(
+                config_path,
+                env=self._env,
+                load_env_file=self._load_env_file,
+            )
+        )
+        if self._provider_profile is not None:
+            config = apply_provider_profile(config, self._provider_profile)
+        return config
+
+    @staticmethod
+    def _with_integration_servers(
+        config: ReActMCPConfig,
+        servers: Mapping[str, ServerConfig],
+    ) -> ReActMCPConfig:
+        if not servers:
+            return config
+        overlaps = set(config.servers) & set(servers)
+        if overlaps:
+            names = ", ".join(sorted(overlaps))
+            raise ValueError(f"integration server names conflict with config: {names}")
+        data = config.model_dump(mode="python")
+        data["servers"] = {**config.servers, **servers}
+        configured = ReActMCPConfig.model_validate(data)
+        configured.config_path = config.config_path
+        return configured
 
     async def configure_provider_profile(
         self, profile: Mapping[str, Any] | None, *, max_usd: float
@@ -220,6 +243,23 @@ class AgentTurnRunner(TurnRunner):
         self._config = None
         self._provider_profile = dict(profile) if profile is not None else None
         self._max_usd = max_usd
+
+    async def configure_integrations(self, servers: Mapping[str, ServerConfig]) -> None:
+        """Replace the idle app runtime's saved MCP connection set."""
+        new_servers = dict(servers)
+        if new_servers == self._integration_servers:
+            return
+        base_config = self._load_runtime_config()
+        if base_config is not None:
+            self._with_integration_servers(base_config, new_servers)
+        runtime = self._runtime
+        if runtime is not None:
+            close = getattr(runtime, "aclose", None)
+            if callable(close):
+                await close()
+        self._runtime = None
+        self._config = None
+        self._integration_servers = new_servers
 
     async def run(
         self,
