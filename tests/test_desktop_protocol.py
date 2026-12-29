@@ -10,9 +10,11 @@ import types
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import reactmcp.desktop.backend as desktop_backend
 from reactmcp.desktop.backend import Backend
 from reactmcp.desktop.dispatcher import Dispatcher
 from reactmcp.desktop.protocol import (
@@ -89,6 +91,45 @@ class CancellableStreamingRunner(StreamingRunner):
         on_delta("partial answer")
         await asyncio.Event().wait()
         return "unreachable"
+
+
+class ApprovalRunner:
+    def __init__(self, *, run_id: str) -> None:
+        self.started = asyncio.Event()
+        self.request = SimpleNamespace(
+            run_id=run_id,
+            operation_fingerprint="a" * 64,
+            policy_revision="b" * 64,
+            tool_id="files.write",
+            tool_name="write",
+            description="Write one local file",
+            reason="This tool can change local files.",
+            risk_score=2.5,
+            target="files",
+            estimated_cost_usd=0.0,
+            cost_known=True,
+            preview_arguments={"path": "report.md", "content": "[REDACTED]"},
+        )
+        self.approved: bool | None = None
+
+    async def run_with_approval(
+        self,
+        goal: str,
+        history: list[dict],
+        context: str,
+        *,
+        execution_id: str,
+        approval_handler: Callable[[object], object],
+    ) -> str:
+        del goal, history, context
+        assert execution_id == self.request.run_id
+        self.started.set()
+        result = approval_handler(self.request)
+        if asyncio.iscoroutine(result):
+            self.approved = await result
+        else:
+            self.approved = bool(result)
+        return "approved" if self.approved else "denied"
 
 
 def make_backend(tmp_path: Path, **kwargs: object) -> Backend:
@@ -329,6 +370,206 @@ async def test_cancellation_acknowledges_and_stops_execution(tmp_path: Path) -> 
         response = await asyncio.wait_for(task, timeout=5)
         assert response.error is not None
         assert response.error.code == "CANCELLED"
+    finally:
+        backend.shutdown()
+
+
+async def test_desktop_approval_is_bound_to_the_active_operation(tmp_path: Path) -> None:
+    emitted: list[object] = []
+    runner = ApprovalRunner(run_id="approval-run")
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=None,
+        emit=emitted.append,
+        runner=runner,  # type: ignore[arg-type]
+    )
+    dispatcher = Dispatcher(backend)
+    try:
+        send_task = asyncio.create_task(
+            call_raw(
+                dispatcher,
+                "chat.send",
+                {"text": "write a report", "execution_id": "approval-run"},
+            )
+        )
+        await asyncio.wait_for(runner.started.wait(), timeout=1)
+        required = next(
+            item for item in emitted if getattr(item, "event", None) == "approval.required"
+        )
+        payload = required.payload
+        assert payload["execution_id"] == "approval-run"
+        assert payload["tool_id"] == "files.write"
+        assert payload["preview_arguments"] == {
+            "path": "report.md",
+            "content": "[REDACTED]",
+        }
+        assert payload["expires_at"]
+
+        rejected_mismatch = await call_raw(
+            dispatcher,
+            "approval.respond",
+            {
+                "request_id": payload["request_id"],
+                "execution_id": "approval-run",
+                "operation_fingerprint": "c" * 64,
+                "policy_revision": "b" * 64,
+                "approved": True,
+            },
+        )
+        assert rejected_mismatch.error is not None
+
+        response = await call(
+            dispatcher,
+            "approval.respond",
+            {
+                "request_id": payload["request_id"],
+                "execution_id": "approval-run",
+                "operation_fingerprint": "a" * 64,
+                "policy_revision": "b" * 64,
+                "approved": True,
+            },
+        )
+        assert response["state"] == "approved"
+        assert response["approved"] is True
+        sent = await asyncio.wait_for(send_task, timeout=1)
+        assert sent.error is None
+        assert sent.result["reply"] == "approved"
+        assert runner.approved is True
+        duplicate = await call_raw(
+            dispatcher,
+            "approval.respond",
+            {
+                "request_id": payload["request_id"],
+                "execution_id": "approval-run",
+                "operation_fingerprint": "a" * 64,
+                "policy_revision": "b" * 64,
+                "approved": False,
+            },
+        )
+        assert duplicate.error is not None
+    finally:
+        backend.shutdown()
+
+
+async def test_cancelling_chat_denies_its_pending_approval(tmp_path: Path) -> None:
+    emitted: list[object] = []
+    runner = ApprovalRunner(run_id="approval-cancel")
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=None,
+        emit=emitted.append,
+        runner=runner,  # type: ignore[arg-type]
+    )
+    dispatcher = Dispatcher(backend)
+    try:
+        send_task = asyncio.create_task(
+            call_raw(
+                dispatcher,
+                "chat.send",
+                {"text": "write a report", "execution_id": "approval-cancel"},
+            )
+        )
+        await asyncio.wait_for(runner.started.wait(), timeout=1)
+        required = next(
+            item for item in emitted if getattr(item, "event", None) == "approval.required"
+        )
+        cancelled = await call(dispatcher, "chat.cancel", {"execution_id": "approval-cancel"})
+        assert cancelled["cancelled"] is True
+        response = await asyncio.wait_for(send_task, timeout=1)
+        assert response.error is not None
+        assert response.error.code == "CANCELLED"
+        row = backend.store._conn.execute(
+            "SELECT state FROM approval_requests WHERE request_id = ?",
+            (required.payload["request_id"],),
+        ).fetchone()
+        assert row is not None and row["state"] == "denied"
+        assert backend._pending_approvals == {}
+        assert runner.approved is None
+    finally:
+        backend.shutdown()
+
+
+async def test_user_denial_reaches_the_waiting_runtime(tmp_path: Path) -> None:
+    emitted: list[object] = []
+    runner = ApprovalRunner(run_id="approval-denied")
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=None,
+        emit=emitted.append,
+        runner=runner,  # type: ignore[arg-type]
+    )
+    dispatcher = Dispatcher(backend)
+    try:
+        send_task = asyncio.create_task(
+            call_raw(
+                dispatcher,
+                "chat.send",
+                {"text": "write a report", "execution_id": "approval-denied"},
+            )
+        )
+        await asyncio.wait_for(runner.started.wait(), timeout=1)
+        required = next(
+            item for item in emitted if getattr(item, "event", None) == "approval.required"
+        )
+        response = await call(
+            dispatcher,
+            "approval.respond",
+            {
+                "request_id": required.payload["request_id"],
+                "execution_id": "approval-denied",
+                "operation_fingerprint": "a" * 64,
+                "policy_revision": "b" * 64,
+                "approved": False,
+            },
+        )
+        assert response["state"] == "denied"
+        sent = await asyncio.wait_for(send_task, timeout=1)
+        assert sent.error is None
+        assert sent.result["reply"] == "denied"
+        assert runner.approved is False
+    finally:
+        backend.shutdown()
+
+
+async def test_unanswered_approval_expires_without_dispatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(desktop_backend, "_APPROVAL_TTL_SECONDS", 0.01)
+    emitted: list[object] = []
+    runner = ApprovalRunner(run_id="approval-expired")
+    backend = Backend(
+        db_path=tmp_path / "reactor.db",
+        config_path=None,
+        emit=emitted.append,
+        runner=runner,  # type: ignore[arg-type]
+    )
+    dispatcher = Dispatcher(backend)
+    try:
+        sent = await asyncio.wait_for(
+            call_raw(
+                dispatcher,
+                "chat.send",
+                {"text": "write a report", "execution_id": "approval-expired"},
+            ),
+            timeout=1,
+        )
+        assert sent.error is None
+        assert sent.result["reply"] == "denied"
+        required = next(
+            item for item in emitted if getattr(item, "event", None) == "approval.required"
+        )
+        row = backend.store._conn.execute(
+            "SELECT state FROM approval_requests WHERE request_id = ?",
+            (required.payload["request_id"],),
+        ).fetchone()
+        assert row is not None and row["state"] == "expired"
+        assert runner.approved is False
+        assert any(
+            getattr(item, "event", None) == "approval.resolved"
+            and item.payload["state"] == "expired"
+            for item in emitted
+        )
     finally:
         backend.shutdown()
 

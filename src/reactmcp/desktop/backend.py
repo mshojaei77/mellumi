@@ -8,14 +8,17 @@ import os
 import platform
 import sys
 import uuid
-from collections.abc import Callable, MutableMapping
+from collections.abc import Awaitable, Callable, MutableMapping
 from contextlib import suppress
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from reactmcp.core.config import ModelProvider, ModelSettings, ReActMCPConfig, load_config
 from reactmcp.desktop.credentials import CredentialStoreUnavailable, CredentialVault
+from reactmcp.desktop.events import approval_required
 from reactmcp.desktop.protocol import BACKEND_VERSION, event
 from reactmcp.personal import (
     AgentTurnRunner,
@@ -32,14 +35,73 @@ from reactmcp.personal.storage import default_db_path
 Emitter = Callable[[object], None]
 _PROVIDER_NAMES = frozenset({"compatible", "openai", "openrouter", "ollama", "vllm"})
 _DEFAULT_RUN_BUDGET_USD = 0.25
+_APPROVAL_TTL_SECONDS = 120
+
+
+@dataclass
+class _PendingApproval:
+    execution_id: str
+    operation_fingerprint: str
+    policy_revision: str
+    future: asyncio.Future[bool]
 
 
 class Backend:
     def request_shutdown(self) -> None:
         self.shutdown()
 
-    def approve(self, params: dict[str, Any]) -> dict[str, bool]:
-        raise ValueError("No approval pending")
+    def approve(self, params: dict[str, Any]) -> dict[str, Any]:
+        request_id = params.get("request_id")
+        execution_id = params.get("execution_id")
+        operation_fingerprint = params.get("operation_fingerprint")
+        policy_revision = params.get("policy_revision")
+        approved = params.get("approved")
+        if not isinstance(request_id, str) or not request_id.strip():
+            raise ValueError("request_id must be a non-empty string")
+        if not isinstance(execution_id, str) or not execution_id.strip():
+            raise ValueError("execution_id must be a non-empty string")
+        if not isinstance(operation_fingerprint, str) or not operation_fingerprint.strip():
+            raise ValueError("operation_fingerprint must be a non-empty string")
+        if not isinstance(policy_revision, str) or not policy_revision.strip():
+            raise ValueError("policy_revision must be a non-empty string")
+        if not isinstance(approved, bool):
+            raise ValueError("approved must be a boolean")
+
+        pending = self._pending_approvals.get(request_id)
+        if (
+            pending is None
+            or pending.execution_id != execution_id
+            or pending.operation_fingerprint != operation_fingerprint
+            or pending.policy_revision != policy_revision
+        ):
+            raise ValueError("Approval request is no longer pending for this operation")
+        record = self.store.resolve_approval_request(
+            request_id=request_id,
+            owner_id=execution_id,
+            approved=approved,
+            now=_utc_now(),
+            operation_fingerprint=operation_fingerprint,
+            policy_revision=policy_revision,
+        )
+        if record is None:
+            raise ValueError("Approval request does not match the pending operation")
+        resolved = record["state"] == "approved"
+        if not pending.future.done():
+            pending.future.set_result(resolved)
+        self._emit_event(
+            "approval.resolved",
+            {
+                "request_id": request_id,
+                "execution_id": execution_id,
+                "state": record["state"],
+            },
+            correlation_id=request_id,
+        )
+        return {
+            "request_id": request_id,
+            "state": record["state"],
+            "approved": resolved,
+        }
 
     def __init__(
         self,
@@ -70,6 +132,8 @@ class Backend:
 
         self.store = PersonalStore(self.db_path)
         self.store.interrupt_in_progress_turns()
+        self.store.expire_unresolved_approval_requests()
+        self._pending_approvals: dict[str, _PendingApproval] = {}
         preferences = self.store.get_app_settings()
         stored_profile = preferences.get("provider_profile")
         self._provider_profile = (
@@ -355,6 +419,9 @@ class Backend:
                 include_memory=include_memory,
                 execution_id=execution_id,
                 on_delta=emit_delta if self.streaming else None,
+                approval_handler=self._approval_handler(execution_id)
+                if callable(getattr(self.chat._runner, "run_with_approval", None))
+                else None,
             )
             self._emit_event(
                 "chat.completed",
@@ -401,6 +468,94 @@ class Backend:
             raise
         finally:
             self._executions.pop(execution_id, None)
+
+    def _approval_handler(self, execution_id: str) -> Callable[[Any], Awaitable[bool]]:
+        async def request_approval(request: Any) -> bool:
+            if self._emit is None or getattr(request, "run_id", None) != execution_id:
+                return False
+            request_id = self.new_id()
+            created = datetime.now(UTC).replace(microsecond=0)
+            expires = created + timedelta(seconds=_APPROVAL_TTL_SECONDS)
+            created_at = created.isoformat(timespec="seconds")
+            expires_at = expires.isoformat(timespec="seconds")
+            operation_fingerprint = str(getattr(request, "operation_fingerprint", ""))
+            policy_revision = str(getattr(request, "policy_revision", ""))
+            if not _is_sha256(operation_fingerprint) or not _is_sha256(policy_revision):
+                return False
+            preview = getattr(request, "preview_arguments", None)
+            if not isinstance(preview, dict):
+                preview = {"_preview": "[argument preview unavailable]"}
+            self.store.create_approval_request(
+                request_id=request_id,
+                owner_id=execution_id,
+                run_id=execution_id,
+                operation_fingerprint=operation_fingerprint,
+                policy_revision=policy_revision,
+                preview=preview,
+                created_at=created_at,
+                expires_at=expires_at,
+            )
+            future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+            pending = _PendingApproval(
+                execution_id=execution_id,
+                operation_fingerprint=operation_fingerprint,
+                policy_revision=policy_revision,
+                future=future,
+            )
+            self._pending_approvals[request_id] = pending
+            try:
+                details: dict[str, object] = {
+                    "execution_id": execution_id,
+                    "run_id": execution_id,
+                    "tool_id": str(getattr(request, "tool_id", "unknown tool")),
+                    "tool_name": str(getattr(request, "tool_name", "unknown tool")),
+                    "description": str(getattr(request, "description", "")),
+                    "reason": str(getattr(request, "reason", "Approval is required")),
+                    "risk_score": getattr(request, "risk_score", None),
+                    "target": str(getattr(request, "target", "")),
+                    "estimated_cost_usd": float(getattr(request, "estimated_cost_usd", 0.0)),
+                    "cost_known": bool(getattr(request, "cost_known", False)),
+                    "operation_fingerprint": operation_fingerprint,
+                    "policy_revision": policy_revision,
+                    "preview_arguments": preview,
+                    "expires_at": expires_at,
+                }
+                self._emit(approval_required(request_id, details))
+                return await asyncio.wait_for(asyncio.shield(future), timeout=_APPROVAL_TTL_SECONDS)
+            except TimeoutError:
+                record = self.store.resolve_approval_request(
+                    request_id=request_id,
+                    owner_id=execution_id,
+                    approved=False,
+                    now=expires_at,
+                    operation_fingerprint=operation_fingerprint,
+                    policy_revision=policy_revision,
+                )
+                self._emit_event(
+                    "approval.resolved",
+                    {
+                        "request_id": request_id,
+                        "execution_id": execution_id,
+                        "state": record["state"] if record is not None else "expired",
+                    },
+                    correlation_id=request_id,
+                )
+                return False
+            finally:
+                self._pending_approvals.pop(request_id, None)
+                if not future.done():
+                    with suppress(Exception):
+                        self.store.resolve_approval_request(
+                            request_id=request_id,
+                            owner_id=execution_id,
+                            approved=False,
+                            now=_utc_now(),
+                            operation_fingerprint=operation_fingerprint,
+                            policy_revision=policy_revision,
+                        )
+                    future.cancel()
+
+        return request_approval
 
     async def cancel_execution(self, execution_id: str) -> bool:
         task = self._executions.get(execution_id)
@@ -805,3 +960,11 @@ def _agent_extra_installed() -> bool:
         importlib.util.find_spec(package) is not None
         for package in ("langchain", "langchain_openai", "langgraph")
     )
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _is_sha256(value: str) -> bool:
+    return len(value) == 64 and all(char in "0123456789abcdef" for char in value)

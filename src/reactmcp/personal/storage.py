@@ -332,13 +332,17 @@ class PersonalStore:
         owner_id: str,
         approved: bool,
         now: str,
+        operation_fingerprint: str,
+        policy_revision: str,
     ) -> dict[str, Any] | None:
         if not isinstance(approved, bool):
             raise ValueError("approval decision must be a boolean")
         with self._transaction() as conn:
             row = conn.execute(
-                "SELECT * FROM approval_requests WHERE request_id = ? AND owner_id = ?",
-                (request_id, owner_id),
+                "SELECT * FROM approval_requests "
+                "WHERE request_id = ? AND owner_id = ? "
+                "AND operation_fingerprint = ? AND policy_revision = ?",
+                (request_id, owner_id, operation_fingerprint, policy_revision),
             ).fetchone()
             if row is None:
                 return None
@@ -350,12 +354,16 @@ class PersonalStore:
                 )
                 conn.execute(
                     "UPDATE approval_requests SET state = ?, resolved_at = ? "
-                    "WHERE request_id = ? AND owner_id = ? AND state = 'pending'",
-                    (state, now, request_id, owner_id),
+                    "WHERE request_id = ? AND owner_id = ? "
+                    "AND operation_fingerprint = ? AND policy_revision = ? "
+                    "AND state = 'pending'",
+                    (state, now, request_id, owner_id, operation_fingerprint, policy_revision),
                 )
                 row = conn.execute(
-                    "SELECT * FROM approval_requests WHERE request_id = ? AND owner_id = ?",
-                    (request_id, owner_id),
+                    "SELECT * FROM approval_requests "
+                    "WHERE request_id = ? AND owner_id = ? "
+                    "AND operation_fingerprint = ? AND policy_revision = ?",
+                    (request_id, owner_id, operation_fingerprint, policy_revision),
                 ).fetchone()
             return self._approval_record(row)
 

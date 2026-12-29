@@ -108,6 +108,19 @@ def test_approval_records_are_owner_bound_one_time_and_expire(tmp_path: Path) ->
                 owner_id="other-session",
                 approved=True,
                 now="2026-12-29T10:00:30+00:00",
+                operation_fingerprint="fingerprint-a",
+                policy_revision="policy-a",
+            )
+            is None
+        )
+        assert (
+            store.resolve_approval_request(
+                request_id="request-approved",
+                owner_id="session-a",
+                approved=True,
+                now="2026-12-29T10:00:30+00:00",
+                operation_fingerprint="different-operation",
+                policy_revision="policy-a",
             )
             is None
         )
@@ -116,6 +129,8 @@ def test_approval_records_are_owner_bound_one_time_and_expire(tmp_path: Path) ->
             owner_id="session-a",
             approved=True,
             now="2026-12-29T10:00:30+00:00",
+            operation_fingerprint="fingerprint-a",
+            policy_revision="policy-a",
         )
         assert approved is not None
         assert approved["state"] == "approved"
@@ -128,6 +143,8 @@ def test_approval_records_are_owner_bound_one_time_and_expire(tmp_path: Path) ->
             owner_id="session-a",
             approved=False,
             now="2026-12-29T10:00:45+00:00",
+            operation_fingerprint="fingerprint-a",
+            policy_revision="policy-a",
         )
         assert duplicate is not None
         assert duplicate["state"] == "approved"
@@ -137,6 +154,8 @@ def test_approval_records_are_owner_bound_one_time_and_expire(tmp_path: Path) ->
             owner_id="session-a",
             approved=True,
             now="2026-12-29T10:01:00+00:00",
+            operation_fingerprint="fingerprint-b",
+            policy_revision="policy-a",
         )
         assert expired is not None
         assert expired["state"] == "expired"
@@ -165,6 +184,8 @@ def test_restart_expires_unresolved_approval_records(tmp_path: Path) -> None:
             owner_id="old-session",
             approved=True,
             now="2026-12-29T10:00:30+00:00",
+            operation_fingerprint="fingerprint-a",
+            policy_revision="policy-a",
         )
         assert expired is not None
         assert expired["state"] == "expired"
