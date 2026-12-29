@@ -229,6 +229,23 @@ class AgentTurnRunner(TurnRunner):
     ) -> str:
         return await self._run(goal, history, context)
 
+    async def run_with_approval(
+        self,
+        goal: str,
+        history: list[dict[str, Any]],
+        context: str,
+        *,
+        execution_id: str,
+        approval_handler: Any,
+    ) -> str:
+        return await self._run(
+            goal,
+            history,
+            context,
+            run_id=execution_id,
+            approval_handler=approval_handler,
+        )
+
     async def run_stream(
         self,
         goal: str,
@@ -237,6 +254,34 @@ class AgentTurnRunner(TurnRunner):
         *,
         on_delta: Callable[[str], None],
     ) -> str:
+        return await self._run(
+            goal,
+            history,
+            context,
+            observer=self._make_delta_observer(on_delta),
+        )
+
+    async def run_stream_with_approval(
+        self,
+        goal: str,
+        history: list[dict[str, Any]],
+        context: str,
+        *,
+        on_delta: Callable[[str], None],
+        execution_id: str,
+        approval_handler: Any,
+    ) -> str:
+        return await self._run(
+            goal,
+            history,
+            context,
+            observer=self._make_delta_observer(on_delta),
+            run_id=execution_id,
+            approval_handler=approval_handler,
+        )
+
+    @staticmethod
+    def _make_delta_observer(on_delta: Callable[[str], None]) -> Any:
         try:
             from langchain_core.callbacks import BaseCallbackHandler
         except ImportError as exc:
@@ -268,7 +313,7 @@ class AgentTurnRunner(TurnRunner):
                 if public_text:
                     on_delta(public_text)
 
-        return await self._run(goal, history, context, observer=DeltaObserver())
+        return DeltaObserver()
 
     async def _run(
         self,
@@ -277,15 +322,21 @@ class AgentTurnRunner(TurnRunner):
         context: str,
         *,
         observer: Any = None,
+        run_id: str | None = None,
+        approval_handler: Any = None,
     ) -> str:
         runtime = self._ensure_runtime()
         prompt = f"{context}\n\nUser: {goal}" if context else goal
-        result = await runtime.run(
-            prompt,
-            profile=self._profile,
-            max_usd=self._max_usd,
-            observer=observer,
-        )
+        run_options: dict[str, Any] = {
+            "profile": self._profile,
+            "max_usd": self._max_usd,
+            "observer": observer,
+        }
+        if run_id is not None:
+            run_options["run_id"] = run_id
+        if approval_handler is not None:
+            run_options["approval_handler"] = approval_handler
+        result = await runtime.run(prompt, **run_options)
         answer = str(getattr(result, "answer", "") or "").strip()
         status = getattr(result, "status", "unknown")
         if status == "budget_exceeded":

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -131,6 +131,7 @@ class ChatService:
         include_memory: bool = True,
         execution_id: str | None = None,
         on_delta: Callable[[str], None] | None = None,
+        approval_handler: Callable[[Any], Awaitable[bool] | bool] | None = None,
     ) -> TurnResult:
         """Record a user turn, run the assistant, and store the reply.
 
@@ -175,8 +176,31 @@ class ChatService:
                 on_delta(delta)
 
         runner_stream = getattr(self._runner, "run_stream", None)
+        runner_with_approval = getattr(self._runner, "run_with_approval", None)
+        runner_stream_with_approval = getattr(self._runner, "run_stream_with_approval", None)
         try:
-            if on_delta is not None and callable(runner_stream):
+            if approval_handler is not None and execution_id is None:
+                raise ValueError("execution_id is required for approval-aware turns")
+            if on_delta is not None and callable(runner_stream_with_approval):
+                reply = await runner_stream_with_approval(
+                    cleaned,
+                    history,
+                    context,
+                    on_delta=capture_delta,
+                    execution_id=execution_id,
+                    approval_handler=approval_handler,
+                )
+            elif approval_handler is not None and callable(runner_with_approval):
+                reply = await runner_with_approval(
+                    cleaned,
+                    history,
+                    context,
+                    execution_id=execution_id,
+                    approval_handler=approval_handler,
+                )
+            elif approval_handler is not None:
+                raise RuntimeError("the configured turn runner cannot handle tool approvals")
+            elif on_delta is not None and callable(runner_stream):
                 reply = await runner_stream(
                     cleaned,
                     history,

@@ -158,6 +158,7 @@ class AgentRuntime:
         max_usd: float | None = None,
         model_parameters: dict[str, Any] | None = None,
         approval_handler: Any = None,
+        run_id: str | None = None,
         extra_secrets: Iterable[str] = (),
         observer: Any = None,
         instructions: str = "",
@@ -342,6 +343,7 @@ class AgentRuntime:
                 tracer=tracer,
                 approval_handler=approval_handler,
                 extra_secrets=tuple(extra_secrets),
+                run_id=run_id,
             )
             langchain_tools = build_langchain_tools(tools_available, invoker)
 

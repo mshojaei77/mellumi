@@ -82,6 +82,8 @@ def _invoker(
     extra_secrets: tuple[str, ...] = (),
     cost_guard: CostGuard | None = None,
     decisions_env: dict[str, str] | None = None,
+    run_id: str | None = None,
+    policy_revision: str | None = None,
 ) -> tuple[ToolInvoker, FakeManager, MemorySink, CostGuard, Any]:
     del spec_extra
     overrides: dict[str, Any] = {
@@ -118,6 +120,8 @@ def _invoker(
         tracer=tracer,
         approval_handler=approval_handler,
         extra_secrets=extra_secrets,
+        run_id=run_id,
+        policy_revision=policy_revision,
     )
     return invoker, manager, sink, guard, config
 
@@ -275,6 +279,58 @@ class TestPermissionsAndApprovals:
         assert len(requests) == 2
         assert invoker2.blocked_calls == 1
         assert manager2.calls == []
+
+    async def test_approval_request_binds_operation_and_redacts_its_preview(
+        self, tmp_path: Path
+    ) -> None:
+        requests: list[ApprovalRequest] = []
+        invoker, manager, _, _, _ = _invoker(
+            tmp_path,
+            server_cost=0.02,
+            policy_extra={"require_approval_for": ["srv.write"]},
+            approval_handler=lambda request: requests.append(request) or True,
+            extra_secrets=("user-private-value",),
+            run_id="run-current",
+            policy_revision="policy-current",
+        )
+        spec = make_tool(
+            server="srv",
+            name="write",
+            read_only=False,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "api_key": {"type": "string"},
+                    "password": {"type": "string"},
+                    "note": {"type": "string"},
+                },
+                "required": ["api_key", "password", "note"],
+            },
+        )
+        arguments = {
+            "api_key": "key-value-for-preview",
+            "password": "private-password",
+            "note": "The text includes user-private-value.",
+        }
+
+        assert await invoker.invoke(spec, arguments) == "hello"
+
+        assert len(requests) == 1
+        request = requests[0]
+        assert request.run_id == "run-current"
+        assert request.tool_id == "srv.write"
+        assert request.target == "srv"
+        assert request.estimated_cost_usd == 0.02
+        assert request.cost_known is True
+        assert request.policy_revision == "policy-current"
+        assert len(request.operation_fingerprint) == 64
+        assert request.arguments == arguments
+        assert request.preview_arguments == {
+            "api_key": "[REDACTED]",
+            "password": "[REDACTED]",
+            "note": "The text includes [REDACTED].",
+        }
+        assert manager.calls == [("srv.write", arguments)]
 
     async def test_untrusted_mutating_tool_requires_approval(self, tmp_path: Path) -> None:
         invoker, manager, _, _, _ = _invoker(tmp_path, manager_responses=["ok"])

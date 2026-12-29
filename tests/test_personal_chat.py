@@ -152,6 +152,73 @@ async def test_agent_runner_composes_context_into_prompt() -> None:
     assert runtime.prompts == ["Conversation so far:\nuser: previous\n\nUser: what next?"]
 
 
+async def test_agent_runner_forwards_approval_context_to_runtime() -> None:
+    class FakeRuntime:
+        def __init__(self) -> None:
+            self.options: dict[str, object] = {}
+
+        async def run(self, prompt: str, **kwargs: object) -> SimpleNamespace:
+            del prompt
+            self.options = kwargs
+            return SimpleNamespace(answer="approved path", status="ok")
+
+    runtime = FakeRuntime()
+    runner = AgentTurnRunner()
+    runner._runtime = runtime
+
+    async def approval_handler(_request: object) -> bool:
+        return True
+
+    reply = await runner.run_with_approval(
+        "write a report",
+        [],
+        "",
+        execution_id="execution-456",
+        approval_handler=approval_handler,
+    )
+
+    assert reply == "approved path"
+    assert runtime.options["run_id"] == "execution-456"
+    assert runtime.options["approval_handler"] is approval_handler
+
+
+async def test_chat_service_passes_execution_bound_approval_context() -> None:
+    class ApprovalRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.approval_context: tuple[str, object] | None = None
+
+        async def run_with_approval(
+            self,
+            goal: str,
+            history: list[dict[str, Any]],
+            context: str,
+            *,
+            execution_id: str,
+            approval_handler: object,
+        ) -> str:
+            self.approval_context = (execution_id, approval_handler)
+            return await self.run(goal, history, context)
+
+    store = PersonalStore(":memory:")
+    runner = ApprovalRunner()
+    service = ChatService(store, runner)
+    conversation = service.new_conversation("Approval context")
+
+    async def approval_handler(_request: object) -> bool:
+        return True
+
+    await service.send(
+        conversation,
+        "Do something",
+        execution_id="execution-123",
+        approval_handler=approval_handler,
+    )
+
+    assert runner.approval_context == ("execution-123", approval_handler)
+    store.close()
+
+
 async def test_agent_runner_closes_owned_runtime() -> None:
     class ClosableRuntime:
         def __init__(self) -> None:

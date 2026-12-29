@@ -795,6 +795,59 @@ class TestRuntimeLifecycle:
 
 
 class TestRuntimeToolsAndFailures:
+    async def test_desktop_run_id_reaches_the_operation_bound_approval_handler(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = _config(
+            tmp_path,
+            servers={"srv": _server_config()},
+            decisions={"enabled": False},
+            policies={"require_approval_for": ["srv.write"]},
+        )
+        spec = make_tool(
+            server="srv",
+            name="write",
+            description="Write one local file",
+            read_only=False,
+        )
+        manager = FakeMCPManager(tools=[spec], responses=["written"])
+        model = ScriptedChatModel(
+            script=[
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": spec.model_name,
+                            "args": {"text": "safe content"},
+                            "id": "call_1",
+                            "type": "tool_call",
+                        }
+                    ],
+                ),
+                AIMessage(content=GOOD_ANSWER),
+            ]
+        )
+        _install_fakes(monkeypatch, model=model, manager=manager)
+        requests: list[Any] = []
+
+        async def approve(request: Any) -> bool:
+            requests.append(request)
+            return True
+
+        result = await AgentRuntime(config).run(
+            "Write a file",
+            run_id="desktop-execution",
+            approval_handler=approve,
+        )
+
+        assert result.status == "ok"
+        assert manager.calls == [("srv.write", {"text": "safe content"})]
+        assert len(requests) == 1
+        assert requests[0].run_id == "desktop-execution"
+        assert requests[0].operation_fingerprint
+        assert requests[0].policy_revision
+        assert requests[0].preview_arguments == {"text": "safe content"}
+
     async def test_tool_call_round_trip_wraps_output_untrusted(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
