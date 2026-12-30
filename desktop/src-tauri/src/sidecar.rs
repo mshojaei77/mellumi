@@ -168,6 +168,10 @@ impl SpawnSpec {
             .path()
             .app_data_dir()
             .map_err(|error| format!("resolve per-user data directory: {error}"))?;
+        let data_dir = resolve_data_dir(
+            data_dir,
+            std::env::var_os("REACTOR_TEST_DATA_DIR").map(PathBuf::from),
+        )?;
         Self::bundled(resource_dir, data_dir)
     }
 
@@ -204,6 +208,17 @@ impl SpawnSpec {
             env,
             clear_env: false,
         }
+    }
+}
+
+fn resolve_data_dir(
+    app_data_dir: PathBuf,
+    test_data_dir: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    match test_data_dir {
+        Some(path) if path.is_absolute() => Ok(path),
+        Some(_) => Err("REACTOR_TEST_DATA_DIR must be an absolute path".into()),
+        None => Ok(app_data_dir),
     }
 }
 
@@ -410,14 +425,27 @@ async fn fail_pending(inner: &Inner, message: &str) {
 
 #[cfg(test)]
 mod rpc_timeout_tests {
-    use super::rpc_timeout;
-    use std::time::Duration;
+    use super::{resolve_data_dir, rpc_timeout};
+    use std::{path::PathBuf, time::Duration};
 
     #[test]
     fn chat_send_outlives_the_agent_run_deadline_and_other_calls_stay_bounded() {
         assert_eq!(rpc_timeout("chat.send"), Duration::from_secs(360));
         assert_eq!(rpc_timeout("chat.cancel"), Duration::from_secs(30));
         assert_eq!(rpc_timeout("system.health"), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn test_data_directory_override_is_explicit_and_must_be_absolute() {
+        let default = PathBuf::from(r"C:\Users\test\AppData\Roaming\com.reactor.desktop");
+        assert_eq!(resolve_data_dir(default.clone(), None).unwrap(), default);
+
+        let isolated = PathBuf::from(r"C:\Temp\reactor-native-test");
+        assert_eq!(
+            resolve_data_dir(default.clone(), Some(isolated.clone())).unwrap(),
+            isolated
+        );
+        assert!(resolve_data_dir(default, Some(PathBuf::from("relative-profile"))).is_err());
     }
 }
 
@@ -435,6 +463,8 @@ async fn spawn_process(
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     for (key, value) in &spec.env {
         command.env(key, value);
     }

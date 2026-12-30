@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 
 $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
 $installDir = Join-Path ([System.IO.Path]::GetTempPath()) (
-    "ReActor Install_日本語_{0}" -f [guid]::NewGuid().ToString("N")
+    "Mellumi Install_日本語_{0}" -f [guid]::NewGuid().ToString("N")
 )
 
 try {

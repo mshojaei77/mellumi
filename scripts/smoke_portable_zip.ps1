@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 $repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $archive = (Resolve-Path -LiteralPath $ZipPath).Path
 $extractDir = Join-Path ([System.IO.Path]::GetTempPath()) (
-    "ReActor Portable Smoke_日本語_{0}" -f [guid]::NewGuid().ToString("N")
+    "Mellumi Portable Smoke_日本語_{0}" -f [guid]::NewGuid().ToString("N")
 )
 
 try {

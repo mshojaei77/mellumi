@@ -11,7 +11,7 @@ async fn current_client(state: &State<'_, Arc<AppState>>) -> Result<Arc<RpcClien
     let guard = state.client.lock().await;
     guard
         .clone()
-        .ok_or_else(|| "ReActor engine is not ready".to_string())
+        .ok_or_else(|| "Mellumi engine is not ready".to_string())
 }
 
 #[tauri::command]

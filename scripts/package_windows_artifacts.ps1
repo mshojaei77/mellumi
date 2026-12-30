@@ -16,10 +16,12 @@ $outputParent = Split-Path -Path $outputDir -Parent
 
 $configPath = Join-Path $repositoryRoot "desktop\src-tauri\tauri.conf.json"
 $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+$product = [string]$config.productName
+$version = [string]$config.version
 $binaryPath = Join-Path $repositoryRoot "desktop\src-tauri\target\release\desktop.exe"
 $backendDir = Join-Path $repositoryRoot "desktop\src-tauri\resources\reactor-backend"
 $installerDir = Join-Path $repositoryRoot "desktop\src-tauri\target\release\bundle\nsis"
-$installerMatches = @(Get-ChildItem -LiteralPath $installerDir -Filter "*_x64-setup.exe" -File)
+$installerPath = Join-Path $installerDir "${product}_${version}_x64-setup.exe"
 
 if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
     throw "The production desktop executable was not found."
@@ -27,8 +29,8 @@ if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
 if (-not (Test-Path -LiteralPath (Join-Path $backendDir "reactor-backend.exe") -PathType Leaf)) {
     throw "The bundled Python backend was not found."
 }
-if ($installerMatches.Count -ne 1) {
-    throw "Expected one Windows x64 NSIS installer; found $($installerMatches.Count)."
+if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
+    throw "The Windows x64 NSIS installer for $product $version was not found."
 }
 if (Test-Path -LiteralPath $outputDir) {
     throw "Refusing to overwrite an existing artifact directory."
@@ -52,7 +54,7 @@ $artifactStagingDir = Join-Path $outputParent (
 New-Item -ItemType Directory -Path $outputParent -Force | Out-Null
 New-Item -ItemType Directory -Path $artifactStagingDir | Out-Null
 $stagingDir = Join-Path ([System.IO.Path]::GetTempPath()) (
-    "ReActor Portable Package_日本語_{0}" -f [guid]::NewGuid().ToString("N")
+    "Mellumi Portable Package_日本語_{0}" -f [guid]::NewGuid().ToString("N")
 )
 
 try {
@@ -63,7 +65,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $repositoryRoot "README.md") -Destination $stagingDir
     Copy-Item -LiteralPath (Join-Path $repositoryRoot "LICENSE") -Destination $stagingDir
     $portableNotes = @(
-        "ReActor for Windows x64 - portable ZIP",
+        "Mellumi for Windows x64 - portable ZIP",
         "",
         "Extract the complete archive and start desktop.exe.",
         "Keep resources\reactor-backend beside desktop.exe; it contains the bundled Python runtime.",
@@ -79,8 +81,6 @@ try {
     )
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $product = [string]$config.productName
-    $version = [string]$config.version
     $portableName = "${product}_${version}_x64-portable.zip"
     $portablePath = Join-Path $artifactStagingDir $portableName
     [System.IO.Compression.ZipFile]::CreateFromDirectory(
@@ -90,14 +90,14 @@ try {
         $false
     )
 
-    $installer = $installerMatches[0]
-    $installerPath = Join-Path $artifactStagingDir $installer.Name
-    Copy-Item -LiteralPath $installer.FullName -Destination $installerPath
+    $installerName = [System.IO.Path]::GetFileName($installerPath)
+    $packagedInstallerPath = Join-Path $artifactStagingDir $installerName
+    Copy-Item -LiteralPath $installerPath -Destination $packagedInstallerPath
 
     $artifactRecords = @(
         [ordered]@{
-            file   = $installer.Name
-            sha256 = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            file   = $installerName
+            sha256 = (Get-FileHash -LiteralPath $packagedInstallerPath -Algorithm SHA256).Hash.ToLowerInvariant()
         }
         [ordered]@{
             file   = $portableName

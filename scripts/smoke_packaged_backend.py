@@ -50,7 +50,7 @@ async def smoke(backend_dir: Path, *, copy_bundle: bool = True) -> bool:
     if os.name != "nt":
         raise SystemExit("This packaging smoke test requires Windows.")
 
-    with tempfile.TemporaryDirectory(prefix="ReActor 测试 ") as temp:
+    with tempfile.TemporaryDirectory(prefix="Mellumi 测试 ") as temp:
         root = Path(temp)
         if copy_bundle:
             installed_dir = (
