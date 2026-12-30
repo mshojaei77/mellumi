@@ -24,7 +24,7 @@ from reactmcp.desktop.protocol import (
     fail,
     parse_request,
 )
-from reactmcp.personal import AgentTurnRunner
+from reactmcp.personal import AgentTurnRunner, PersonalStore
 from tests.helpers import write_config
 
 SOURCE_ROOT = str(Path(__file__).resolve().parents[1] / "src")
@@ -199,6 +199,9 @@ async def test_hello_health_and_settings(tmp_path: Path) -> None:
 
         settings = await call(dispatcher, "settings.get", {})
         assert settings["history_limit"] == 8
+        assert settings["assistant_name"] == "Mellumi"
+        assert settings["onboarding_complete"] is False
+        assert settings["include_memory"] is True
         updated = await call(dispatcher, "settings.update", {"history_limit": 4, "memory_limit": 2})
         assert updated["settings"]["history_limit"] == 4
         assert updated["settings"]["memory_limit"] == 2
@@ -224,10 +227,19 @@ async def test_settings_update_is_atomic_and_survives_backend_restart(tmp_path: 
         updated = await call(
             dispatcher,
             "settings.update",
-            {"history_limit": 4, "memory_limit": 2},
+            {
+                "history_limit": 4,
+                "memory_limit": 2,
+                "assistant_name": "Milo",
+                "onboarding_complete": True,
+                "include_memory": False,
+            },
         )
         assert updated["settings"]["history_limit"] == 4
         assert updated["settings"]["memory_limit"] == 2
+        assert updated["settings"]["assistant_name"] == "Milo"
+        assert updated["settings"]["onboarding_complete"] is True
+        assert updated["settings"]["include_memory"] is False
     finally:
         backend.shutdown()
 
@@ -236,8 +248,207 @@ async def test_settings_update_is_atomic_and_survives_backend_restart(tmp_path: 
         settings = await call(Dispatcher(restarted), "settings.get", {})
         assert settings["history_limit"] == 4
         assert settings["memory_limit"] == 2
+        assert settings["assistant_name"] == "Milo"
+        assert settings["onboarding_complete"] is True
+        assert settings["include_memory"] is False
     finally:
         restarted.shutdown()
+
+
+async def test_settings_migrate_only_the_former_default_assistant_name(tmp_path: Path) -> None:
+    db_path = tmp_path / "reactor.db"
+    store = PersonalStore(db_path)
+    store.update_app_settings({"assistant_name": "ReActor"})
+    store.close()
+
+    backend = Backend(db_path=db_path, runner=FakeRunner())
+    try:
+        settings = await call(Dispatcher(backend), "settings.get", {})
+        assert settings["assistant_name"] == "Mellumi"
+        assert backend.store.get_app_settings()["assistant_name"] == "Mellumi"
+    finally:
+        backend.shutdown()
+
+    custom_store = PersonalStore(db_path)
+    custom_store.update_app_settings({"assistant_name": "Milo"})
+    custom_store.close()
+
+    custom_backend = Backend(db_path=db_path, runner=FakeRunner())
+    try:
+        settings = await call(Dispatcher(custom_backend), "settings.get", {})
+        assert settings["assistant_name"] == "Milo"
+        assert custom_backend.store.get_app_settings()["assistant_name"] == "Milo"
+    finally:
+        custom_backend.shutdown()
+
+
+async def test_desktop_memory_methods_use_persistent_personal_store(tmp_path: Path) -> None:
+    backend = make_backend(tmp_path)
+    dispatcher = Dispatcher(backend)
+    try:
+        created = await call(
+            dispatcher,
+            "memory.add",
+            {
+                "kind": "preference",
+                "content": "Prefers short weekly summaries",
+                "context": "communication",
+            },
+        )
+        memory_id = created["memory_id"]
+        assert created["created"] is True
+
+        listed = await call(dispatcher, "memory.list", {"kind": "preference", "limit": 10})
+        assert [item["id"] for item in listed["memories"]] == [memory_id]
+        searched = await call(
+            dispatcher,
+            "memory.search",
+            {"query": "weekly summaries", "limit": 10},
+        )
+        assert searched["memories"][0]["content"] == "Prefers short weekly summaries"
+
+        updated = await call(
+            dispatcher,
+            "memory.update",
+            {"memory_id": memory_id, "content": "Prefers concise weekly updates"},
+        )
+        assert updated["updated"] is True
+        refreshed = await call(dispatcher, "memory.list", {"limit": 10})
+        assert refreshed["memories"][0]["content"] == "Prefers concise weekly updates"
+
+        deleted = await call(dispatcher, "memory.delete", {"memory_id": memory_id})
+        assert deleted["deleted"] is True
+        cleared = await call(dispatcher, "memory.clear", {})
+        assert cleared["deleted_count"] == 0
+    finally:
+        backend.shutdown()
+
+
+async def test_desktop_main_conversation_is_stable_and_protected(tmp_path: Path) -> None:
+    backend = make_backend(tmp_path)
+    dispatcher = Dispatcher(backend)
+    try:
+        main = await call(dispatcher, "chat.main.get", {})
+        repeated = await call(dispatcher, "chat.main.get", {})
+        side_chat = await call(
+            dispatcher,
+            "chat.conversations.create",
+            {"title": "Project research"},
+        )
+
+        assert main["conversation"]["id"] == repeated["conversation"]["id"]
+        assert main["conversation"]["id"] != side_chat["conversation_id"]
+        deleted = await call(
+            dispatcher,
+            "chat.conversations.delete",
+            {"conversation_id": main["conversation"]["id"]},
+        )
+        assert deleted["deleted"] is False
+        assert (await call(dispatcher, "chat.main.get", {}))["conversation"]["id"] == main[
+            "conversation"
+        ]["id"]
+    finally:
+        backend.shutdown()
+
+
+async def test_desktop_goals_are_persisted_validated_and_linkable(tmp_path: Path) -> None:
+    backend = make_backend(tmp_path)
+    dispatcher = Dispatcher(backend)
+    try:
+        created = await call(
+            dispatcher,
+            "goals.create",
+            {"title": "Weekly reading", "description": "Review one paper."},
+        )
+        goal_id = created["goal"]["id"]
+        conversation = await call(
+            dispatcher,
+            "chat.conversations.create",
+            {"title": "Paper notes"},
+        )
+        linked = await call(
+            dispatcher,
+            "goals.link",
+            {
+                "goal_id": goal_id,
+                "entity_type": "conversation",
+                "entity_id": conversation["conversation_id"],
+            },
+        )
+        assert linked["linked"] is True
+        assert (await call(dispatcher, "goals.get", {"goal_id": goal_id}))["goal"]["links"][0][
+            "entity_id"
+        ] == conversation["conversation_id"]
+        updated = await call(
+            dispatcher,
+            "goals.update",
+            {"goal_id": goal_id, "status": "completed"},
+        )
+        assert updated["goal"]["status"] == "completed"
+        invalid = await dispatcher.dispatch(
+            Request(
+                protocol_version=1,
+                id="invalid-goal-status",
+                method="goals.update",
+                params={"goal_id": goal_id, "status": "running"},
+            )
+        )
+        assert invalid.error is not None
+        assert invalid.error.code == "INVALID_PARAMS"
+        assert (await call(dispatcher, "goals.list", {}))["goals"][0]["id"] == goal_id
+    finally:
+        backend.shutdown()
+
+
+async def test_desktop_artifacts_are_persisted_validated_and_addressable(tmp_path: Path) -> None:
+    events: list[object] = []
+    backend = Backend(db_path=tmp_path / "artifacts.db", emit=events.append, load_env_file=False)
+    dispatcher = Dispatcher(backend)
+    try:
+        created = await call(
+            dispatcher,
+            "artifacts.create",
+            {"title": "Research notes", "content": "# Verified\n\nA durable result."},
+        )
+        artifact_id = created["artifact"]["id"]
+        assert created["artifact"]["format"] == "markdown"
+        assert created["artifact"]["content"] == "# Verified\n\nA durable result."
+        assert any(
+            getattr(event_item, "event", None) == "artifact.created"
+            and getattr(event_item, "payload", {}).get("artifact_id") == artifact_id
+            for event_item in events
+        )
+
+        listed = await call(dispatcher, "artifacts.list", {})
+        assert [item["id"] for item in listed["artifacts"]] == [artifact_id]
+        assert "content" not in listed["artifacts"][0]
+
+        updated = await call(
+            dispatcher,
+            "artifacts.update",
+            {"artifact_id": artifact_id, "title": "Reviewed notes"},
+        )
+        assert updated["artifact"]["title"] == "Reviewed notes"
+        assert updated["artifact"]["content"] == "# Verified\n\nA durable result."
+
+        fetched = await call(dispatcher, "artifacts.get", {"artifact_id": artifact_id})
+        assert fetched["artifact"] == updated["artifact"]
+        deleted = await call(dispatcher, "artifacts.delete", {"artifact_id": artifact_id})
+        assert deleted["deleted"] is True
+        assert (await call(dispatcher, "artifacts.list", {}))["artifacts"] == []
+
+        invalid = await dispatcher.dispatch(
+            Request(
+                protocol_version=1,
+                id="invalid-artifact",
+                method="artifacts.create",
+                params={"title": " ", "content": ""},
+            )
+        )
+        assert invalid.error is not None
+        assert invalid.error.code == "INVALID_PARAMS"
+    finally:
+        backend.shutdown()
 
 
 async def test_chat_uses_real_chat_service_and_persists(tmp_path: Path) -> None:
@@ -276,6 +487,51 @@ async def test_chat_uses_real_chat_service_and_persists(tmp_path: Path) -> None:
             dispatcher, "chat.history", {"conversation_id": first["conversation_id"]}
         )
         assert history_after["messages"] == []
+    finally:
+        backend.shutdown()
+
+
+async def test_saved_memory_preference_controls_chat_without_overriding_explicit_choice(
+    tmp_path: Path,
+) -> None:
+    class ContextRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.contexts: list[str] = []
+
+        async def run(self, goal: str, history: list[dict], context: str) -> str:
+            self.contexts.append(context)
+            return await super().run(goal, history, context)
+
+    runner = ContextRunner()
+    backend = make_backend(tmp_path, runner=runner)
+    dispatcher = Dispatcher(backend)
+    backend.store.add_memory("fact", "My favorite color is violet.")
+    try:
+        await call(dispatcher, "settings.update", {"include_memory": False})
+    finally:
+        backend.shutdown()
+
+    backend = make_backend(tmp_path, runner=runner)
+    dispatcher = Dispatcher(backend)
+    try:
+        await call(
+            dispatcher,
+            "chat.send",
+            {"text": "favorite color violet", "execution_id": "memory-disabled"},
+        )
+        assert "violet" not in runner.contexts[-1]
+
+        await call(
+            dispatcher,
+            "chat.send",
+            {
+                "text": "favorite color violet",
+                "execution_id": "memory-explicitly-enabled",
+                "include_memory": True,
+            },
+        )
+        assert "violet" in runner.contexts[-1]
     finally:
         backend.shutdown()
 
@@ -435,6 +691,10 @@ async def test_desktop_approval_is_bound_to_the_active_operation(tmp_path: Path)
         assert sent.error is None
         assert sent.result["reply"] == "approved"
         assert runner.approved is True
+        history = await call(dispatcher, "approval.history", {"limit": 10})
+        assert history["approvals"][0]["state"] == "approved"
+        assert history["approvals"][0]["preview"]["tool_name"] == "write"
+        assert "owner_id" not in history["approvals"][0]
         duplicate = await call_raw(
             dispatcher,
             "approval.respond",

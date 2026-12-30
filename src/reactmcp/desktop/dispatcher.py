@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, time
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from reactmcp.desktop.backend import Backend
@@ -19,6 +19,7 @@ from reactmcp.desktop.protocol import (
     fail,
     ok,
 )
+from reactmcp.personal.storage import GoalStatus, MemoryKind
 
 Handler = Callable[[dict[str, Any]], Awaitable[Any]]
 
@@ -49,6 +50,7 @@ class Dispatcher:
         self.register("chat.send", self._chat_send)
         self.register("chat.cancel", self._chat_cancel)
         self.register("chat.history", self._chat_history)
+        self.register("chat.main.get", self._main_conversation)
         self.register("chat.conversations.list", self._conversations_list)
         self.register("chat.conversations.create", self._conversations_create)
         self.register("chat.conversations.rename", self._conversations_rename)
@@ -60,6 +62,24 @@ class Dispatcher:
         self.register("provider.configure", self._provider_configure)
         self.register("provider.credential.set", self._provider_credential_set)
         self.register("provider.credential.delete", self._provider_credential_delete)
+        self.register("approval.history", self._approval_history)
+        self.register("memory.list", self._memory_list)
+        self.register("memory.search", self._memory_search)
+        self.register("memory.add", self._memory_add)
+        self.register("memory.update", self._memory_update)
+        self.register("memory.delete", self._memory_delete)
+        self.register("memory.clear", self._memory_clear)
+        self.register("goals.list", self._goals_list)
+        self.register("goals.get", self._goals_get)
+        self.register("goals.create", self._goals_create)
+        self.register("goals.update", self._goals_update)
+        self.register("goals.link", self._goals_link)
+        self.register("goals.delete", self._goals_delete)
+        self.register("artifacts.list", self._artifacts_list)
+        self.register("artifacts.get", self._artifacts_get)
+        self.register("artifacts.create", self._artifacts_create)
+        self.register("artifacts.update", self._artifacts_update)
+        self.register("artifacts.delete", self._artifacts_delete)
         self.register("task.list", self._task_list)
         self.register("task.get", self._task_get)
         self.register("task.create", self._task_create)
@@ -141,7 +161,7 @@ class Dispatcher:
                 "integrations": False,
                 "cancellation": True,
             },
-            "message": "ReActor desktop sidecar ready",
+            "message": "Mellumi desktop sidecar ready",
         }
 
     async def _health(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -154,8 +174,8 @@ class Dispatcher:
     async def _chat_send(self, params: dict[str, Any]) -> dict[str, Any]:
         text = self._require_str(params, "text")
         conversation_id = self._optional_str(params, "conversation_id")
-        include_memory = params.get("include_memory", True)
-        if not isinstance(include_memory, bool):
+        include_memory = params.get("include_memory")
+        if "include_memory" in params and not isinstance(include_memory, bool):
             raise InvalidParams("include_memory must be a boolean")
         execution_id = self._optional_str(params, "execution_id") or self._backend.new_id()
         result = await self._backend.chat_send(
@@ -176,6 +196,9 @@ class Dispatcher:
         limit = self._optional_int(params, "limit", 100, minimum=1, maximum=1000)
         messages = await self._backend.chat_history(conversation_id, limit=limit)
         return {"conversation_id": conversation_id, "messages": messages}
+
+    async def _main_conversation(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"conversation": await self._backend.main_conversation()}
 
     async def _conversations_list(self, params: dict[str, Any]) -> dict[str, Any]:
         limit = self._optional_int(params, "limit", 50, minimum=1, maximum=200)
@@ -217,9 +240,21 @@ class Dispatcher:
         return await self._backend.settings_get()
 
     async def _settings_update(self, params: dict[str, Any]) -> dict[str, Any]:
+        assistant_name = params.get("assistant_name")
+        if assistant_name is not None and not isinstance(assistant_name, str):
+            raise InvalidParams("assistant_name must be a string")
+        onboarding_complete = params.get("onboarding_complete")
+        if onboarding_complete is not None and not isinstance(onboarding_complete, bool):
+            raise InvalidParams("onboarding_complete must be a boolean")
+        include_memory = params.get("include_memory")
+        if include_memory is not None and not isinstance(include_memory, bool):
+            raise InvalidParams("include_memory must be a boolean")
         settings = await self._backend.settings_update(
             history_limit=params.get("history_limit"),
             memory_limit=params.get("memory_limit"),
+            assistant_name=assistant_name,
+            onboarding_complete=onboarding_complete,
+            include_memory=include_memory,
         )
         return {"settings": settings}
 
@@ -255,6 +290,217 @@ class Dispatcher:
 
     async def _provider_credential_delete(self, params: dict[str, Any]) -> dict[str, Any]:
         return await self._backend.provider_credential_delete()
+
+    async def _approval_history(self, params: dict[str, Any]) -> dict[str, Any]:
+        limit = self._optional_int(params, "limit", 20, minimum=1, maximum=20)
+        return {"approvals": await self._backend.approval_history(limit=limit)}
+
+    @staticmethod
+    def _memory_kind(params: dict[str, Any]) -> MemoryKind | None:
+        kind = params.get("kind")
+        allowed: set[str] = {"fact", "preference", "episode", "procedure", "prospective"}
+        if kind is None:
+            return None
+        if not isinstance(kind, str) or kind not in allowed:
+            raise InvalidParams("kind must be a supported memory kind")
+        return cast(MemoryKind, kind)
+
+    @staticmethod
+    def _memory_text(params: dict[str, Any], name: str, maximum: int) -> str:
+        value = params.get(name)
+        if not isinstance(value, str) or len(value) > maximum:
+            raise InvalidParams(f"{name} must be a string of at most {maximum} characters")
+        return value
+
+    async def _memory_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        limit = self._optional_int(params, "limit", 20, minimum=1, maximum=20)
+        return {
+            "memories": await self._backend.memory_list(kind=self._memory_kind(params), limit=limit)
+        }
+
+    async def _memory_search(self, params: dict[str, Any]) -> dict[str, Any]:
+        query = self._require_str(params, "query").strip()
+        if len(query) > 256:
+            raise InvalidParams("query must be at most 256 characters")
+        limit = self._optional_int(params, "limit", 20, minimum=1, maximum=20)
+        return {
+            "memories": await self._backend.memory_search(
+                query, kind=self._memory_kind(params), limit=limit
+            )
+        }
+
+    async def _memory_add(self, params: dict[str, Any]) -> dict[str, Any]:
+        kind = self._memory_kind(params)
+        if kind is None:
+            raise InvalidParams("kind is required")
+        content = self._memory_text(params, "content", 32_768)
+        context = params.get("context", "")
+        if not isinstance(context, str) or len(context) > 2_048:
+            raise InvalidParams("context must be a string of at most 2048 characters")
+        memory_id = await self._backend.memory_add(kind=kind, content=content, context=context)
+        return {"memory_id": memory_id, "created": True}
+
+    async def _memory_update(self, params: dict[str, Any]) -> dict[str, Any]:
+        memory_id = self._require_str(params, "memory_id")
+        changes: dict[str, str] = {}
+        if "kind" in params:
+            kind = self._memory_kind(params)
+            if kind is None:
+                raise InvalidParams("kind must be a supported memory kind")
+            changes["kind"] = kind
+        for field in ("content", "context"):
+            if field in params:
+                maximum = 32_768 if field == "content" else 2_048
+                changes[field] = self._memory_text(params, field, maximum)
+        if not changes:
+            raise InvalidParams("at least one memory field must be provided")
+        updated = await self._backend.memory_update(memory_id, changes=changes)
+        return {"memory_id": memory_id, "updated": updated}
+
+    async def _memory_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        memory_id = self._require_str(params, "memory_id")
+        deleted = await self._backend.memory_delete(memory_id)
+        return {"memory_id": memory_id, "deleted": deleted}
+
+    async def _memory_clear(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"deleted_count": await self._backend.memory_clear()}
+
+    async def _goals_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        raw_status = params.get("status")
+        if raw_status is not None and (
+            not isinstance(raw_status, str)
+            or raw_status not in {"active", "paused", "completed", "archived"}
+        ):
+            raise InvalidParams("status must be active, paused, completed, or archived")
+        limit = self._optional_int(params, "limit", 100, minimum=1, maximum=500)
+        return {
+            "goals": await self._backend.goals_list(
+                status=cast(GoalStatus | None, raw_status),
+                limit=limit,
+            )
+        }
+
+    async def _goals_get(self, params: dict[str, Any]) -> dict[str, Any]:
+        goal_id = self._require_str(params, "goal_id")
+        return {"goal": await self._backend.goals_get(goal_id)}
+
+    async def _goals_create(self, params: dict[str, Any]) -> dict[str, Any]:
+        title = self._require_str(params, "title")
+        description = params.get("description", "")
+        target_at = params.get("target_at")
+        if not isinstance(description, str):
+            raise InvalidParams("description must be a string")
+        if target_at is not None and not isinstance(target_at, str):
+            raise InvalidParams("target_at must be an ISO timestamp")
+        return {
+            "goal": await self._backend.goals_create(
+                title=title,
+                description=description,
+                target_at=target_at,
+            )
+        }
+
+    async def _goals_update(self, params: dict[str, Any]) -> dict[str, Any]:
+        goal_id = self._require_str(params, "goal_id")
+        changes: dict[str, Any] = {}
+        for field in ("title", "description", "status"):
+            if field not in params:
+                continue
+            value = params[field]
+            if not isinstance(value, str):
+                raise InvalidParams(f"{field} must be a string")
+            changes[field] = value
+        if "target_at" in params:
+            target_at = params["target_at"]
+            if target_at is not None and not isinstance(target_at, str):
+                raise InvalidParams("target_at must be an ISO timestamp or null")
+            changes["target_at"] = target_at or ""
+        if not changes:
+            raise InvalidParams("at least one goal field must be updated")
+        updated = await self._backend.goals_update(goal_id, changes=changes)
+        if not updated:
+            raise InvalidParams("unknown goal")
+        goal = await self._backend.goals_get(goal_id)
+        if goal is None:
+            raise InvalidParams("unknown goal")
+        return {"goal": goal}
+
+    async def _goals_link(self, params: dict[str, Any]) -> dict[str, Any]:
+        goal_id = self._require_str(params, "goal_id")
+        entity_type = self._require_str(params, "entity_type")
+        entity_id = self._require_str(params, "entity_id")
+        linked = await self._backend.goals_link(goal_id, entity_type, entity_id)
+        return {
+            "goal_id": goal_id,
+            "entity_type": entity_type,
+            "entity_id": entity_id,
+            "linked": linked,
+        }
+
+    async def _goals_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        goal_id = self._require_str(params, "goal_id")
+        return {"goal_id": goal_id, "deleted": await self._backend.goals_delete(goal_id)}
+
+    async def _artifacts_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        limit = self._optional_int(params, "limit", 100, minimum=1, maximum=200)
+        return {"artifacts": await self._backend.artifacts_list(limit=limit)}
+
+    async def _artifacts_get(self, params: dict[str, Any]) -> dict[str, Any]:
+        artifact_id = self._require_str(params, "artifact_id")
+        if len(artifact_id) > 128:
+            raise InvalidParams("artifact_id must be at most 128 characters")
+        artifact = await self._backend.artifacts_get(artifact_id)
+        if artifact is None:
+            raise InvalidParams("unknown artifact")
+        return {"artifact": artifact}
+
+    @staticmethod
+    def _artifact_content(params: dict[str, Any], name: str) -> str:
+        value = params.get(name)
+        if not isinstance(value, str) or not value.strip() or "\0" in value:
+            raise InvalidParams(f"{name} must be non-empty text without NUL characters")
+        try:
+            content_bytes = value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise InvalidParams(f"{name} must be valid UTF-8 text") from exc
+        if len(content_bytes) > 512_000:
+            raise InvalidParams(f"{name} must be at most 512000 UTF-8 bytes")
+        return value
+
+    async def _artifacts_create(self, params: dict[str, Any]) -> dict[str, Any]:
+        title = self._require_str(params, "title")
+        if len(title.strip()) > 160:
+            raise InvalidParams("title must be at most 160 characters")
+        content = self._artifact_content(params, "content")
+        return {"artifact": await self._backend.artifacts_create(title=title, content=content)}
+
+    async def _artifacts_update(self, params: dict[str, Any]) -> dict[str, Any]:
+        artifact_id = self._require_str(params, "artifact_id")
+        if len(artifact_id) > 128:
+            raise InvalidParams("artifact_id must be at most 128 characters")
+        changes: dict[str, str] = {}
+        if "title" in params:
+            title = self._require_str(params, "title")
+            if len(title.strip()) > 160:
+                raise InvalidParams("title must be at most 160 characters")
+            changes["title"] = title
+        if "content" in params:
+            changes["content"] = self._artifact_content(params, "content")
+        if not changes:
+            raise InvalidParams("at least one artifact field must be updated")
+        artifact = await self._backend.artifacts_update(artifact_id, changes=changes)
+        if artifact is None:
+            raise InvalidParams("unknown artifact")
+        return {"artifact": artifact}
+
+    async def _artifacts_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        artifact_id = self._require_str(params, "artifact_id")
+        if len(artifact_id) > 128:
+            raise InvalidParams("artifact_id must be at most 128 characters")
+        return {
+            "artifact_id": artifact_id,
+            "deleted": await self._backend.artifacts_delete(artifact_id),
+        }
 
     async def _task_list(self, params: dict[str, Any]) -> dict[str, Any]:
         limit = self._optional_int(params, "limit", 50, minimum=1, maximum=200)

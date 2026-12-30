@@ -40,11 +40,13 @@ from reactmcp.personal import (
 )
 from reactmcp.personal.assistant import AgentTurnError, apply_provider_profile
 from reactmcp.personal.sessions import TurnRunner
-from reactmcp.personal.storage import default_db_path
+from reactmcp.personal.storage import GoalStatus, MemoryKind, default_db_path
 
 Emitter = Callable[[object], None]
 _PROVIDER_NAMES = frozenset({"compatible", "openai", "openrouter", "ollama", "vllm"})
 _DEFAULT_RUN_BUDGET_USD = 0.25
+_DEFAULT_ASSISTANT_NAME = "Mellumi"
+_LEGACY_DEFAULT_ASSISTANT_NAME = "ReActor"
 _APPROVAL_TTL_SECONDS = 120
 
 
@@ -168,6 +170,13 @@ class Backend:
         self._memory_limit = self._bounded_setting(
             preferences.get("memory_limit"), default=5, minimum=0, maximum=50
         )
+        stored_assistant_name = preferences.get("assistant_name")
+        if stored_assistant_name == _LEGACY_DEFAULT_ASSISTANT_NAME:
+            stored_assistant_name = _DEFAULT_ASSISTANT_NAME
+            self.store.update_app_settings({"assistant_name": stored_assistant_name})
+        self._assistant_name = self._assistant_name_setting(stored_assistant_name)
+        self._onboarding_complete = preferences.get("onboarding_complete") is True
+        self._include_memory = preferences.get("include_memory") is not False
         self.tasks = TaskStore(self.db_path)
         self.integrations = IntegrationStore(self.db_path)
         self.chat = ChatService(
@@ -302,7 +311,7 @@ class Backend:
                 if isinstance(exc, CredentialStoreUnavailable):
                     return (
                         "CREDENTIAL_STORE_UNAVAILABLE",
-                        "ReActor could not access a recommended operating-system credential store.",
+                        "Mellumi could not access a recommended operating-system credential store.",
                     )
                 return (
                     "CREDENTIAL_STORE_ERROR",
@@ -382,7 +391,7 @@ class Backend:
         text: str,
         *,
         conversation_id: str | None,
-        include_memory: bool,
+        include_memory: bool | None,
         execution_id: str,
     ) -> dict[str, Any]:
         task = asyncio.current_task()
@@ -421,17 +430,24 @@ class Backend:
                     )
                     sequence += 1
 
-            self._emit_event(
-                "chat.started",
-                {"execution_id": execution_id, "conversation_id": conversation_id},
-                correlation_id=execution_id,
-            )
+            def emit_accepted(user_message_id: str) -> None:
+                self._emit_event(
+                    "chat.started",
+                    {
+                        "execution_id": execution_id,
+                        "conversation_id": conversation_id,
+                        "user_message_id": user_message_id,
+                    },
+                    correlation_id=execution_id,
+                )
+
             result = await self.chat.send(
                 conversation_id,
                 text,
-                include_memory=include_memory,
+                include_memory=self._include_memory if include_memory is None else include_memory,
                 execution_id=execution_id,
                 on_delta=emit_delta if self.streaming else None,
+                on_accepted=emit_accepted,
                 approval_handler=self._approval_handler(execution_id)
                 if callable(getattr(self.chat._runner, "run_with_approval", None))
                 else None,
@@ -498,13 +514,29 @@ class Backend:
             preview = getattr(request, "preview_arguments", None)
             if not isinstance(preview, dict):
                 preview = {"_preview": "[argument preview unavailable]"}
+            stored_preview = {
+                "tool_id": sanitize_text(
+                    str(getattr(request, "tool_id", "unknown tool")), max_chars=256
+                )[0],
+                "tool_name": sanitize_text(
+                    str(getattr(request, "tool_name", "unknown tool")), max_chars=128
+                )[0],
+                "description": sanitize_text(
+                    str(getattr(request, "description", "")), max_chars=800
+                )[0],
+                "reason": sanitize_text(
+                    str(getattr(request, "reason", "Approval is required")), max_chars=800
+                )[0],
+                "target": sanitize_text(str(getattr(request, "target", "")), max_chars=128)[0],
+                "arguments": preview,
+            }
             self.store.create_approval_request(
                 request_id=request_id,
                 owner_id=execution_id,
                 run_id=execution_id,
                 operation_fingerprint=operation_fingerprint,
                 policy_revision=policy_revision,
-                preview=preview,
+                preview=stored_preview,
                 created_at=created_at,
                 expires_at=expires_at,
             )
@@ -583,6 +615,9 @@ class Backend:
     async def conversations(self, *, limit: int) -> list[dict[str, Any]]:
         return self.store.list_conversations(limit)
 
+    async def main_conversation(self) -> dict[str, Any]:
+        return self.store.ensure_main_conversation()
+
     async def create_conversation(self, title: str) -> dict[str, Any]:
         conversation_id = self.chat.new_conversation(title)
         conversation = self.store.get_conversation(conversation_id)
@@ -603,6 +638,9 @@ class Backend:
             "data_dir": str(self.db_path.parent),
             "history_limit": self._history_limit,
             "memory_limit": self._memory_limit,
+            "assistant_name": self._assistant_name,
+            "onboarding_complete": self._onboarding_complete,
+            "include_memory": self._include_memory,
             "streaming_supported": self.streaming,
             "active_executions": len(self._executions),
         }
@@ -612,6 +650,9 @@ class Backend:
         *,
         history_limit: int | None,
         memory_limit: int | None,
+        assistant_name: str | None = None,
+        onboarding_complete: bool | None = None,
+        include_memory: bool | None = None,
     ) -> dict[str, Any]:
         if history_limit is not None:
             if not isinstance(history_limit, int) or isinstance(history_limit, bool):
@@ -623,11 +664,23 @@ class Backend:
                 raise ValueError("memory_limit must be an integer")
             if not 0 <= memory_limit <= 50:
                 raise ValueError("memory_limit must be between 0 and 50")
-        updates: dict[str, int] = {}
+        if assistant_name is not None:
+            assistant_name = self._assistant_name_setting(assistant_name, strict=True)
+        if onboarding_complete is not None and not isinstance(onboarding_complete, bool):
+            raise ValueError("onboarding_complete must be a boolean")
+        if include_memory is not None and not isinstance(include_memory, bool):
+            raise ValueError("include_memory must be a boolean")
+        updates: dict[str, Any] = {}
         if history_limit is not None:
             updates["history_limit"] = history_limit
         if memory_limit is not None:
             updates["memory_limit"] = memory_limit
+        if assistant_name is not None:
+            updates["assistant_name"] = assistant_name
+        if onboarding_complete is not None:
+            updates["onboarding_complete"] = onboarding_complete
+        if include_memory is not None:
+            updates["include_memory"] = include_memory
         self.store.update_app_settings(updates)
         if history_limit is not None:
             self._history_limit = history_limit
@@ -635,7 +688,121 @@ class Backend:
         if memory_limit is not None:
             self._memory_limit = memory_limit
             self.chat._memory_limit = memory_limit
+        if assistant_name is not None:
+            self._assistant_name = assistant_name
+        if onboarding_complete is not None:
+            self._onboarding_complete = onboarding_complete
+        if include_memory is not None:
+            self._include_memory = include_memory
         return await self.settings_get()
+
+    @staticmethod
+    def _assistant_name_setting(value: Any, *, strict: bool = False) -> str:
+        if not isinstance(value, str):
+            if strict:
+                raise ValueError("assistant_name must be a string")
+            return _DEFAULT_ASSISTANT_NAME
+        name = value.strip()
+        if not name or len(name) > 40 or any(ord(character) < 0x20 for character in name):
+            if strict:
+                raise ValueError("assistant_name must contain 1 to 40 printable characters")
+            return _DEFAULT_ASSISTANT_NAME
+        return name
+
+    # ------------------------------------------------------------------
+    async def approval_history(self, *, limit: int) -> list[dict[str, Any]]:
+        return self.store.list_approval_requests(limit=limit)
+
+    async def memory_list(self, *, kind: MemoryKind | None, limit: int) -> list[dict[str, Any]]:
+        return self.store.list_memories(kind=kind, limit=limit)
+
+    async def memory_search(
+        self, query: str, *, kind: MemoryKind | None, limit: int
+    ) -> list[dict[str, Any]]:
+        return self.store.search_memories(query, kind=kind, limit=limit)
+
+    async def memory_add(self, *, kind: MemoryKind, content: str, context: str) -> str:
+        return self.store.add_memory(kind, content, context=context, source="user")
+
+    async def memory_update(self, memory_id: str, *, changes: dict[str, str]) -> bool:
+        return self.store.update_memory(memory_id, **changes)
+
+    async def memory_delete(self, memory_id: str) -> bool:
+        return self.store.delete_memory(memory_id)
+
+    async def memory_clear(self) -> int:
+        return self.store.clear_memories()
+
+    async def goals_list(self, *, status: GoalStatus | None, limit: int) -> list[dict[str, Any]]:
+        return self.store.list_goals(status=status, limit=limit)
+
+    async def goals_get(self, goal_id: str) -> dict[str, Any] | None:
+        return self.store.get_goal(goal_id)
+
+    async def goals_create(
+        self, *, title: str, description: str, target_at: str | None
+    ) -> dict[str, Any]:
+        return self.store.create_goal(title, description, target_at=target_at)
+
+    async def goals_update(self, goal_id: str, *, changes: dict[str, Any]) -> bool:
+        return self.store.update_goal(goal_id, **changes)
+
+    async def goals_link(self, goal_id: str, entity_type: str, entity_id: str) -> bool:
+        return self.store.link_goal(goal_id, entity_type, entity_id)
+
+    async def goals_delete(self, goal_id: str) -> bool:
+        return self.store.delete_goal(goal_id)
+
+    async def artifacts_list(self, *, limit: int) -> list[dict[str, Any]]:
+        return self.store.list_artifacts(limit=limit)
+
+    async def artifacts_get(self, artifact_id: str) -> dict[str, Any] | None:
+        return self.store.get_artifact(artifact_id)
+
+    async def artifacts_create(self, *, title: str, content: str) -> dict[str, Any]:
+        artifact = self.store.create_artifact(title, content)
+        self._emit_event(
+            "artifact.created",
+            {
+                "artifact_id": artifact["id"],
+                "title": artifact["title"],
+                "created_at": artifact["created_at"],
+            },
+            correlation_id=artifact["id"],
+        )
+        return artifact
+
+    async def artifacts_update(
+        self,
+        artifact_id: str,
+        *,
+        changes: dict[str, str],
+    ) -> dict[str, Any] | None:
+        if not self.store.update_artifact(artifact_id, **changes):
+            return None
+        artifact = self.store.get_artifact(artifact_id)
+        if artifact is None:
+            return None
+        self._emit_event(
+            "artifact.updated",
+            {
+                "artifact_id": artifact["id"],
+                "title": artifact["title"],
+                "updated_at": artifact["updated_at"],
+            },
+            correlation_id=artifact["id"],
+        )
+        return artifact
+
+    async def artifacts_delete(self, artifact_id: str) -> bool:
+        deleted = self.store.delete_artifact(artifact_id)
+        if deleted:
+            self._emit_event(
+                "artifact.deleted",
+                {"artifact_id": artifact_id},
+                correlation_id=artifact_id,
+            )
+        return deleted
 
     # ------------------------------------------------------------------
     def _load_config(self) -> Any | None:

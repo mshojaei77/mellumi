@@ -103,6 +103,35 @@ async def test_runner_failure_leaves_no_assistant_message(tmp_path: Path) -> Non
     store.close()
 
 
+async def test_chat_acceptance_callback_runs_after_user_turn_is_durable(
+    tmp_path: Path,
+) -> None:
+    store = PersonalStore(tmp_path / "accepted-chat.db")
+    conversation_id = store.create_conversation("Acceptance")
+    accepted_ids: list[str] = []
+
+    class AcceptanceRunner(FakeRunner):
+        async def run(self, goal: str, history: list[dict], context: str) -> str:
+            assert accepted_ids
+            assert any(
+                message["id"] == accepted_ids[0]
+                and message["role"] == "user"
+                and message["content"] == goal
+                for message in store.list_messages(conversation_id)
+            )
+            return await super().run(goal, history, context)
+
+    service = ChatService(store, AcceptanceRunner())
+    result = await service.send(
+        conversation_id,
+        "Keep this request",
+        on_accepted=accepted_ids.append,
+    )
+
+    assert accepted_ids == [result.user_message_id]
+    store.close()
+
+
 async def test_empty_input_is_rejected_without_writes(tmp_path: Path) -> None:
     store = PersonalStore(tmp_path / "chat.db")
     service = ChatService(store, FakeRunner())

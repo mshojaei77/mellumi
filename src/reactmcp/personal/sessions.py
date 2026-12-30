@@ -131,6 +131,7 @@ class ChatService:
         include_memory: bool = True,
         execution_id: str | None = None,
         on_delta: Callable[[str], None] | None = None,
+        on_accepted: Callable[[str], None] | None = None,
         approval_handler: Callable[[Any], Awaitable[bool] | bool] | None = None,
     ) -> TurnResult:
         """Record a user turn, run the assistant, and store the reply.
@@ -165,6 +166,8 @@ class ChatService:
                 **({"execution_id": execution_id} if execution_id else {}),
             },
         )
+        if on_accepted is not None:
+            on_accepted(user_id)
         started = time.perf_counter()
         partial: list[str] = []
 
