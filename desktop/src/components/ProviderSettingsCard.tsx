@@ -5,6 +5,7 @@ import type { ProviderStatus } from "../desktopProtocol";
 interface ProviderSettingsCardProps {
   settings?: DesktopSettings;
   provider?: ProviderStatus;
+  initialProvider?: ProviderProfileInput["provider"];
   saving: boolean;
   credentialSaving: boolean;
   onSaveProvider: (profile: ProviderProfileInput) => Promise<boolean>;
@@ -15,8 +16,8 @@ interface ProviderSettingsCardProps {
 
 export default function ProviderSettingsCard(props: ProviderSettingsCardProps) {
   const [providerName, setProviderName] =
-    createSignal<ProviderProfileInput["provider"]>("openrouter");
-  const [providerModel, setProviderModel] = createSignal("deepseek/deepseek-v4.1-flash-1214");
+    createSignal<ProviderProfileInput["provider"]>(props.initialProvider ?? "openrouter");
+  const [providerModel, setProviderModel] = createSignal("");
   const [providerBaseUrl, setProviderBaseUrl] = createSignal("");
   const [providerBudget, setProviderBudget] = createSignal("0.25");
   const [providerProfileDirty, setProviderProfileDirty] = createSignal(false);
@@ -24,6 +25,11 @@ export default function ProviderSettingsCard(props: ProviderSettingsCardProps) {
   const [providerProfileFeedback, setProviderProfileFeedback] = createSignal("");
   const [credentialDraft, setCredentialDraft] = createSignal("");
   const [credentialFeedback, setCredentialFeedback] = createSignal("");
+
+  createEffect(() => {
+    const initialProvider = props.initialProvider;
+    if (initialProvider && !providerProfileDirty()) setProviderName(initialProvider);
+  });
 
   createEffect(() => {
     const provider = props.provider;
@@ -40,6 +46,7 @@ export default function ProviderSettingsCard(props: ProviderSettingsCardProps) {
       setProviderName(configuredProvider);
     }
     if (provider.model) setProviderModel(provider.model);
+    else if (provider.default_model) setProviderModel(provider.default_model);
     setProviderBaseUrl(provider.base_url ?? "");
     setProviderBudget(String(provider.max_usd ?? 0.25));
   });
@@ -104,14 +111,14 @@ export default function ProviderSettingsCard(props: ProviderSettingsCardProps) {
   const providerSummary = () => {
     const status = props.provider;
     if (!status) return "Provider status has not been loaded.";
-    if (!status.configured) return "No provider configuration was found.";
-    if (status.agent_runtime_available === false) return "The agent runtime is unavailable.";
+    if (!status.configured) return "Choose a provider and model to get started.";
+    if (status.agent_runtime_available === false) return "The AI runtime is unavailable.";
     if (status.api_key_env && !status.has_api_key) {
       return status.credential_store_available
-        ? `Credential missing (${status.api_key_env}).`
-        : `Credential missing (${status.api_key_env}); OS credential store unavailable.`;
+        ? "An API key is needed. It can be stored safely on this device."
+        : "An API key is needed, but secure storage is unavailable.";
     }
-    return `Ready · ${status.provider ?? "provider"} · ${status.model ?? status.default_model ?? "configured model"}`;
+    return `Configured · ${status.provider ?? "provider"} has not been tested`;
   };
 
   return (
@@ -125,11 +132,6 @@ export default function ProviderSettingsCard(props: ProviderSettingsCardProps) {
           Check status
         </button>
       </div>
-      <Show when={props.settings?.config_path}>
-        <p class="settings-path">
-          Configuration file <code dir="ltr">{props.settings?.config_path}</code>
-        </p>
-      </Show>
       <form
         class="settings-form provider-profile-form"
         onSubmit={(event) => void submitProviderProfile(event)}
@@ -152,12 +154,13 @@ export default function ProviderSettingsCard(props: ProviderSettingsCardProps) {
           </select>
         </label>
         <label>
-          <span>Model</span>
+          <span>Model ID</span>
           <input
             type="text"
             maxlength="256"
             required
             value={providerModel()}
+            placeholder="Enter the model ID from your provider"
             onInput={(event) => {
               setProviderModel(event.currentTarget.value);
               setProviderProfileDirty(true);
@@ -165,36 +168,45 @@ export default function ProviderSettingsCard(props: ProviderSettingsCardProps) {
             disabled={!props.settings || props.saving || props.credentialSaving || providerProfileSaving()}
           />
         </label>
-        <label class="provider-endpoint-field">
-          <span>Endpoint URL (optional)</span>
-          <input
-            type="url"
-            maxlength="2048"
-            value={providerBaseUrl()}
-            onInput={(event) => {
-              setProviderBaseUrl(event.currentTarget.value);
-              setProviderProfileDirty(true);
-            }}
-            placeholder="https://…/v1"
-            disabled={!props.settings || props.saving || props.credentialSaving || providerProfileSaving()}
-          />
-        </label>
-        <label>
-          <span>Per-run limit (USD)</span>
-          <input
-            type="number"
-            min="0"
-            max="0.25"
-            step="any"
-            required
-            value={providerBudget()}
-            onInput={(event) => {
-              setProviderBudget(event.currentTarget.value);
-              setProviderProfileDirty(true);
-            }}
-            disabled={!props.settings || props.saving || props.credentialSaving || providerProfileSaving()}
-          />
-        </label>
+        <details class="provider-advanced-fields">
+          <summary>Advanced options</summary>
+          <label>
+            <span>Maximum cost per run (USD)</span>
+            <input
+              type="number"
+              min="0"
+              max="0.25"
+              step="any"
+              required
+              value={providerBudget()}
+              onInput={(event) => {
+                setProviderBudget(event.currentTarget.value);
+                setProviderProfileDirty(true);
+              }}
+              disabled={!props.settings || props.saving || props.credentialSaving || providerProfileSaving()}
+            />
+            <small>Mellumi applies this limit to each request, up to the configured $0.25 cap.</small>
+          </label>
+          <label class="provider-endpoint-field">
+            <span>Endpoint URL (optional)</span>
+            <input
+              type="url"
+              maxlength="2048"
+              value={providerBaseUrl()}
+              onInput={(event) => {
+                setProviderBaseUrl(event.currentTarget.value);
+                setProviderProfileDirty(true);
+              }}
+              placeholder="https://provider.example/v1"
+              disabled={!props.settings || props.saving || props.credentialSaving || providerProfileSaving()}
+            />
+          </label>
+          <Show when={props.settings?.config_path}>
+            <p class="settings-path">
+              Configuration file <code dir="ltr">{props.settings?.config_path}</code>
+            </p>
+          </Show>
+        </details>
         <button
           type="submit"
           disabled={
@@ -205,8 +217,8 @@ export default function ProviderSettingsCard(props: ProviderSettingsCardProps) {
         </button>
       </form>
       <p class="settings-hint">
-        ReActor applies these settings to new turns. Remote endpoints must use HTTPS. Local
-        Ollama and vLLM endpoints may use localhost HTTP.
+        Mellumi applies these settings to new turns and never switches providers automatically.
+        Remote endpoints must use HTTPS. Local Ollama and vLLM endpoints may use localhost HTTP.
       </p>
       <Show when={providerProfileFeedback()}>
         <p class="credential-feedback" role="status">
@@ -224,15 +236,13 @@ export default function ProviderSettingsCard(props: ProviderSettingsCardProps) {
             {props.provider?.configured && !props.provider.api_key_env
               ? "This model does not require an API credential."
               : props.provider?.configured
-                ? "Secure credential storage is unavailable. ReActor will not fall back to a plain-text settings file."
+                ? "Secure credential storage is unavailable. Mellumi will not fall back to a plain-text settings file."
                 : "Save a model profile before storing a provider credential."}
           </p>
         }
       >
         <form class="credential-form" onSubmit={(event) => void submitCredential(event)}>
-          <label for="provider-credential">
-            Provider credential <span>({props.provider?.api_key_env})</span>
-          </label>
+          <label for="provider-credential">Provider API key</label>
           <div class="credential-controls">
             <input
               id="provider-credential"
@@ -254,7 +264,7 @@ export default function ProviderSettingsCard(props: ProviderSettingsCardProps) {
           </div>
           <p id="credential-storage-note" class="settings-hint">
             Stored in the operating-system credential vault. The value is not returned to the UI
-            or written to ReActor’s config or database.
+            or written to Mellumi’s config or database.
           </p>
         </form>
         <Show when={props.provider?.credential_in_vault}>

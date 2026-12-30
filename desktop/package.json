@@ -9,6 +9,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit --project tsconfig.json",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:native": "node --test tests/native-app.e2e.mjs",
     "build:backend": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/build_desktop_backend.ps1",
     "serve": "vite preview",
     "tauri:build:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/build_tauri_windows.ps1",
@@ -27,6 +28,7 @@
     "playwright-core": "^1.66.1",
     "typescript": "~6.0.3",
     "vite": "^8.0.16",
-    "vite-plugin-solid": "^2.11.12"
+    "vite-plugin-solid": "^2.11.12",
+    "selenium-webdriver": "4.34.0"
   }
 }

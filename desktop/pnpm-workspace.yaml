@@ -1,0 +1,6 @@
+allowBuilds:
+  edgedriver: false
+  geckodriver: false
+
+overrides:
+  parse5: 8.1.1

@@ -7,6 +7,14 @@ import {
   type ProviderStatus,
 } from "./desktopProtocol";
 import type { TaskSchedule } from "./taskSchedule";
+import {
+  parseDesktopArtifact,
+  parseDesktopArtifactSummary,
+  type DesktopArtifact,
+  type DesktopArtifactSummary,
+} from "./artifactContract";
+
+export type { DesktopArtifact, DesktopArtifactSummary } from "./artifactContract";
 
 export interface Conversation {
   id: string;
@@ -23,7 +31,7 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   created_at: string;
-  status?: "in_progress" | "completed" | "interrupted" | "failed";
+  status?: "in_progress" | "accepted" | "completed" | "interrupted" | "failed";
 }
 
 export interface ChatResult {
@@ -40,6 +48,9 @@ export interface DesktopSettings {
   data_dir: string;
   history_limit: number;
   memory_limit: number;
+  include_memory: boolean;
+  assistant_name: string;
+  onboarding_complete: boolean;
 }
 
 export interface ProviderProfileInput {
@@ -75,6 +86,25 @@ export interface DesktopTaskEvent {
   to_state: string;
   reason: string;
   created_at: string;
+}
+
+export type GoalStatus = "active" | "paused" | "completed" | "archived";
+
+export interface GoalLink {
+  entity_type: "task" | "conversation";
+  entity_id: string;
+  created_at: string;
+}
+
+export interface DesktopGoal {
+  id: string;
+  title: string;
+  description: string;
+  status: GoalStatus;
+  target_at: string | null;
+  created_at: string;
+  updated_at: string;
+  links: GoalLink[];
 }
 
 export interface IntegrationCatalogItem {
@@ -175,6 +205,52 @@ function parseConversation(item: unknown): Conversation {
   };
 }
 
+function parseGoal(item: unknown): DesktopGoal {
+  const value = record(item, "goal");
+  const statuses = new Set<GoalStatus>(["active", "paused", "completed", "archived"]);
+  const linksValue = value.links;
+  if (
+    typeof value.id !== "string" ||
+    typeof value.title !== "string" ||
+    typeof value.description !== "string" ||
+    typeof value.status !== "string" ||
+    !statuses.has(value.status as GoalStatus) ||
+    (value.target_at !== null && typeof value.target_at !== "string") ||
+    typeof value.created_at !== "string" ||
+    typeof value.updated_at !== "string" ||
+    !Array.isArray(linksValue)
+  ) {
+    throw new Error("The backend returned invalid goal data.");
+  }
+  const links = linksValue.map((item) => {
+    const link = record(item, "goal link");
+    if (
+      typeof link.entity_id !== "string" ||
+      typeof link.created_at !== "string"
+    ) {
+      throw new Error("The backend returned invalid goal link data.");
+    }
+    if (link.entity_type !== "task" && link.entity_type !== "conversation") {
+      throw new Error("The backend returned invalid goal link data.");
+    }
+    return {
+      entity_type: link.entity_type as GoalLink["entity_type"],
+      entity_id: link.entity_id,
+      created_at: link.created_at,
+    };
+  });
+  return {
+    id: value.id,
+    title: value.title,
+    description: value.description,
+    status: value.status as GoalStatus,
+    target_at: value.target_at,
+    created_at: value.created_at,
+    updated_at: value.updated_at,
+    links,
+  };
+}
+
 async function rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   return invoke<T>("rpc", { method, params });
 }
@@ -191,11 +267,11 @@ export async function subscribeToDesktopEvents(
 export async function checkBackend(): Promise<{ taskEngineActive: boolean }> {
   const hello = record(await rpc<unknown>("system.hello"), "handshake");
   if (hello.protocol_version !== 1) {
-    throw new Error("The ReActor backend uses an incompatible protocol.");
+    throw new Error("The Mellumi backend uses an incompatible protocol.");
   }
   const health = record(await rpc<unknown>("system.health"), "health status");
   if (health.ok !== true || health.protocol_version !== 1) {
-    throw new Error("The ReActor backend did not report readiness.");
+    throw new Error("The Mellumi backend did not report readiness.");
   }
   const runtime = record(health.runtime, "runtime capabilities");
   if (typeof runtime.task_engine !== "boolean") {
@@ -314,7 +390,10 @@ export async function getSettings(): Promise<DesktopSettings> {
     typeof value.history_limit !== "number" ||
     !Number.isInteger(value.history_limit) ||
     typeof value.memory_limit !== "number" ||
-    !Number.isInteger(value.memory_limit)
+    !Number.isInteger(value.memory_limit) ||
+    typeof value.include_memory !== "boolean" ||
+    typeof value.assistant_name !== "string" ||
+    typeof value.onboarding_complete !== "boolean"
   ) {
     throw new Error("The backend returned invalid settings.");
   }
@@ -323,11 +402,19 @@ export async function getSettings(): Promise<DesktopSettings> {
     data_dir: value.data_dir,
     history_limit: value.history_limit,
     memory_limit: value.memory_limit,
+    include_memory: value.include_memory,
+    assistant_name: value.assistant_name,
+    onboarding_complete: value.onboarding_complete,
   };
 }
 
 export async function updateSettings(
-  values: Partial<Pick<DesktopSettings, "history_limit" | "memory_limit">>,
+  values: Partial<
+    Pick<
+      DesktopSettings,
+      "history_limit" | "memory_limit" | "include_memory" | "onboarding_complete"
+    >
+  >,
 ): Promise<DesktopSettings> {
   const result = record(await rpc<unknown>("settings.update", values), "settings update");
   const settings = record(result.settings, "updated settings");
@@ -337,7 +424,10 @@ export async function updateSettings(
     typeof settings.history_limit !== "number" ||
     !Number.isInteger(settings.history_limit) ||
     typeof settings.memory_limit !== "number" ||
-    !Number.isInteger(settings.memory_limit)
+    !Number.isInteger(settings.memory_limit) ||
+    typeof settings.include_memory !== "boolean" ||
+    typeof settings.assistant_name !== "string" ||
+    typeof settings.onboarding_complete !== "boolean"
   ) {
     throw new Error("The backend returned invalid updated settings.");
   }
@@ -346,6 +436,9 @@ export async function updateSettings(
     data_dir: settings.data_dir,
     history_limit: settings.history_limit,
     memory_limit: settings.memory_limit,
+    include_memory: settings.include_memory,
+    assistant_name: settings.assistant_name,
+    onboarding_complete: settings.onboarding_complete,
   };
 }
 export async function listConversations(): Promise<Conversation[]> {
@@ -369,6 +462,127 @@ export async function createConversation(title = "New conversation"): Promise<Co
     throw new Error("The backend returned mismatched conversation identifiers.");
   }
   return conversation;
+}
+
+export async function getMainConversation(): Promise<Conversation> {
+  const result = record(await rpc<unknown>("chat.main.get"), "main conversation");
+  return parseConversation(result.conversation);
+}
+
+export async function listGoals(): Promise<DesktopGoal[]> {
+  const result = record(await rpc<unknown>("goals.list"), "goal list");
+  if (!Array.isArray(result.goals)) throw new Error("The backend returned an invalid goal list.");
+  return result.goals.map(parseGoal);
+}
+
+export async function getGoal(goalId: string): Promise<DesktopGoal> {
+  const result = record(await rpc<unknown>("goals.get", { goal_id: goalId }), "goal lookup");
+  if (result.goal === null) throw new Error("The requested goal is no longer available.");
+  return parseGoal(result.goal);
+}
+
+export async function createGoal(
+  title: string,
+  description: string,
+): Promise<DesktopGoal> {
+  const result = record(
+    await rpc<unknown>("goals.create", { title, description }),
+    "created goal",
+  );
+  return parseGoal(result.goal);
+}
+
+export async function updateGoal(
+  goalId: string,
+  changes: Partial<Pick<DesktopGoal, "title" | "description" | "status" | "target_at">>,
+): Promise<DesktopGoal> {
+  const result = record(
+    await rpc<unknown>("goals.update", {
+      goal_id: goalId,
+      ...changes,
+    }),
+    "updated goal",
+  );
+  return parseGoal(result.goal);
+}
+
+export async function linkGoal(
+  goalId: string,
+  entityType: GoalLink["entity_type"],
+  entityId: string,
+): Promise<boolean> {
+  const result = record(
+    await rpc<unknown>("goals.link", {
+      goal_id: goalId,
+      entity_type: entityType,
+      entity_id: entityId,
+    }),
+    "goal link",
+  );
+  if (typeof result.linked !== "boolean") {
+    throw new Error("The backend returned an invalid goal link result.");
+  }
+  return result.linked;
+}
+
+export async function deleteGoal(goalId: string): Promise<boolean> {
+  const result = record(
+    await rpc<unknown>("goals.delete", { goal_id: goalId }),
+    "goal deletion",
+  );
+  if (typeof result.deleted !== "boolean") {
+    throw new Error("The backend returned an invalid goal deletion result.");
+  }
+  return result.deleted;
+}
+
+export async function listArtifacts(): Promise<DesktopArtifactSummary[]> {
+  const result = record(await rpc<unknown>("artifacts.list", { limit: 200 }), "artifact list");
+  if (!Array.isArray(result.artifacts)) {
+    throw new Error("The backend returned an invalid artifact list.");
+  }
+  return result.artifacts.map(parseDesktopArtifactSummary);
+}
+
+export async function getArtifact(artifactId: string): Promise<DesktopArtifact> {
+  const result = record(
+    await rpc<unknown>("artifacts.get", { artifact_id: artifactId }),
+    "artifact response",
+  );
+  return parseDesktopArtifact(result.artifact);
+}
+
+export async function createArtifact(title: string, content: string): Promise<DesktopArtifact> {
+  const result = record(
+    await rpc<unknown>("artifacts.create", { title, content }),
+    "artifact creation response",
+  );
+  return parseDesktopArtifact(result.artifact);
+}
+
+export async function updateArtifact(
+  artifactId: string,
+  changes: { title?: string; content?: string },
+): Promise<DesktopArtifact> {
+  const result = record(
+    await rpc<unknown>("artifacts.update", {
+      artifact_id: artifactId,
+      ...changes,
+    }),
+    "artifact update response",
+  );
+  return parseDesktopArtifact(result.artifact);
+}
+
+export async function deleteArtifact(artifactId: string): Promise<boolean> {
+  const result = record(
+    await rpc<unknown>("artifacts.delete", { artifact_id: artifactId }),
+    "artifact deletion response",
+  );
+  if (typeof result.deleted !== "boolean") {
+    throw new Error("The backend returned an invalid artifact deletion response.");
+  }
+  return result.deleted;
 }
 
 export async function renameConversation(conversationId: string, title: string): Promise<void> {
@@ -444,7 +658,6 @@ export async function sendChat(
   const params: Record<string, unknown> = {
     text,
     execution_id: executionId,
-    include_memory: true,
   };
   if (conversationId) params.conversation_id = conversationId;
   const value = record(await rpc<unknown>("chat.send", params), "chat response");
