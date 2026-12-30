@@ -1,4 +1,4 @@
-"""Application lifecycle and data ownership for the ReActor desktop backend."""
+"""Application lifecycle and data ownership for the Mellumi desktop backend."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 # Integration catalog and connections
 
-ReActor's integration layer is the consumer-facing front end for MCP. A
+Mellumi's integration layer is the consumer-facing front end for MCP. A
 curated catalog describes what an integration can do and what it requires;
 a connection stores the runtime server configuration that lets the engine use
 it.
@@ -64,7 +64,7 @@ store.record_health(exa["id"], healthy=False, error="spawn failed")
 
 ## Trust model
 
-- **Built-in** servers ship with ReActor and are first-party.
+- **Built-in** servers ship with Mellumi and are first-party.
 - **`mcp` integrations** are external executables. Connecting one requires
   `trusted=True`, an explicit user decision after reviewing the command,
   arguments and permissions. Saving does not launch the executable; only an
@@ -113,7 +113,7 @@ policy.
   blocker is recorded per integration in the catalog.
 - Telegram bot creation/token provisioning is manual; the connector itself is
   not implemented.
-- Filesystem and browser servers are user-installed; ReActor does not ship or
+- Filesystem and browser servers are user-installed; Mellumi does not ship or
   manage their binaries.
 - Health checks are recorded by the host; automatic reconnect/circuit breaking
   belongs to the MCP manager and is not wired to this registry yet.

@@ -87,7 +87,7 @@ CATALOG: tuple[Integration, ...] = (
         ("windows", "macos", "linux"),
         "Set EXA_API_KEY and enable the built-in Exa MCP server.",
         "available",
-        "https://github.com/mshojaei77/ReActMCP/blob/main/docs/exa_docs.md",
+        "https://github.com/mshojaei77/mellumi/blob/main/docs/exa_docs.md",
         f"{sys.executable} servers/exa_web_search.py",
     ),
     _integration(
@@ -102,7 +102,7 @@ CATALOG: tuple[Integration, ...] = (
         ("windows", "macos", "linux"),
         "Set FIRECRAWL_API_KEY and enable the built-in Firecrawl MCP server.",
         "available",
-        "https://github.com/mshojaei77/ReActMCP/blob/main/docs/fire_crawl_docs.md",
+        "https://github.com/mshojaei77/mellumi/blob/main/docs/fire_crawl_docs.md",
         f"{sys.executable} servers/fire_crawl.py",
     ),
     _integration(
@@ -130,7 +130,7 @@ CATALOG: tuple[Integration, ...] = (
         "none",
         "mcp",
         ("windows", "macos", "linux"),
-        "Install/run an isolated Playwright MCP server; ReActor launches it on demand.",
+        "Install/run an isolated Playwright MCP server; Mellumi launches it on demand.",
         "needs_configuration",
         "https://playwright.dev/mcp",
         "npx -y @playwright/mcp",

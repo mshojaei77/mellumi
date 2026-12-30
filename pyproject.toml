@@ -64,14 +64,15 @@ desktop-build = ["pyinstaller>=6.16,<7"]
 
 [project.scripts]
 reactmcp = "reactmcp.cli:main"
-# Consumer-facing alias. The import package and the reactmcp command remain
-# compatible with existing installations and documentation.
+# Consumer-facing alias. The import package and legacy CLI names remain
+# compatible with existing installations.
 reactor = "reactmcp.cli:main"
+mellumi = "reactmcp.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/mshojaei77/ReActMCP"
-Issues = "https://github.com/mshojaei77/ReActMCP/issues"
-Changelog = "https://github.com/mshojaei77/ReActMCP/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/mshojaei77/mellumi"
+Issues = "https://github.com/mshojaei77/mellumi/issues"
+Changelog = "https://github.com/mshojaei77/mellumi/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/reactmcp"]

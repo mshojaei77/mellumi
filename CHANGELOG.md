@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to ReActMCP (the engine beneath ReActor) are documented
+All notable changes to ReActMCP (the engine beneath Mellumi) are documented
 here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses semantic versioning.
 
@@ -9,11 +9,14 @@ and the project uses semantic versioning.
 This is a breaking modernization of ReActMCP. The standalone Exa and Firecrawl
 MCP servers keep their tool names and environment variables, and legacy
 `mcp_config.json` files can be migrated with `reactor migrate-config` (or the
-compatible `reactmcp migrate-config`). ReActor is the consumer personal-assistant
-product built on this engine; `reactmcp` remains the library/CLI identity.
+compatible `reactmcp migrate-config`). Mellumi is the consumer product built on
+this engine; `reactmcp` remains the Python package and `reactor` remains a
+supported CLI name.
 
 ### Added
 
+- Added the `mellumi` CLI alias. Existing `reactor` and `reactmcp` commands
+  remain available.
 - Packaged `reactmcp` library and CLI (`reactmcp run`, `reactmcp tools`,
   `reactmcp doctor`, `reactmcp migrate-config`) built with Pydantic v2, the
   official MCP SDK v2, LangChain 1.x / LangGraph and `pytest`.
@@ -58,8 +61,9 @@ product built on this engine; `reactmcp` remains the library/CLI identity.
   set and untrusted tool-output envelope.
 - The Exa `num_results` parameter no longer uses `or` defaulting: an explicit
   `0` is rejected as invalid instead of silently becoming the default.
-- ReActor product identity: README/quickstart use `reactor`; `reactmcp` and the
-  `reactmcp` Python package remain fully compatible.
+- Mellumi is the consumer-facing product name. The existing Python package,
+  configuration, local data paths and native application identifier remain
+  compatible.
 - `CostGuard.charge_tool` is now atomic: the budget check and charge append
   happen under one lock, so concurrent calls cannot collectively overshoot
   `max_usd`.

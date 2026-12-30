@@ -1,6 +1,6 @@
-# ReActor production development plan
+# Mellumi production development plan
 
-**ReActor · Think. Act. Done.** A local-first, open-source personal AI assistant built on ReActMCP. Less chatting. More doing.
+**Mellumi · A little help. A lot of possibilities.** An open-source personal AI companion built on the ReActMCP engine.
 
 This document defines the target behavior and acceptance criteria. [AGENTS.md](../../AGENTS.md) governs execution. [IMPLEMENTATION_LEDGER.md](IMPLEMENTATION_LEDGER.md) is the authoritative record of implementation, verification and blockers. Use the M1–M12 numbering below for new work. Earlier roadmap numbers belong to their dated batches. Requirements here do not imply that a feature ships today.
 
@@ -17,7 +17,7 @@ The release journey starts with a Windows installation. A user connects a model,
 | `agents/`, `core/`, `mcp/` | `AgentRuntime.run`, LangGraph loop, discovery, registry, `ToolInvoker`, `PermissionEngine`, `CostGuard` | One run owns resources, approvals, budget, cancellation, limits and terminal outcome. Both CLIs and desktop share enforcement. |
 | `providers/models/`, `decisions/`, `observability/`, `servers/` | Provider adapters, validated decisions, redacted traces and standalone MCP tools | Normalize capabilities, usage, errors and source evidence. Decisions can restrict an action, never authorize one. |
 
-Keep v2 YAML/JSON and `reactor` / `reactmcp` compatible. Keep optional desktop dependencies out of the base CLI. The [engine architecture](../architecture.md) describes the run loop. SQLite belongs to personal services. The [configuration guide](../configuration.md), [task guide](../tasks.md) and [security guide](../security.md) describe existing interfaces. Resolve stale guidance against current source and this target when changing a contract.
+Keep v2 YAML/JSON and `mellumi`, `reactor` and `reactmcp` CLI names compatible. Keep optional desktop dependencies out of the base CLI. The [engine architecture](../architecture.md) describes the run loop. SQLite belongs to personal services. The [configuration guide](../configuration.md), [task guide](../tasks.md) and [security guide](../security.md) describe existing interfaces. Resolve stale guidance against current source and this target when changing a contract.
 
 ## M1 — ReAct engine hardening
 
@@ -48,7 +48,7 @@ Keep v2 YAML/JSON and `reactor` / `reactmcp` compatible. Keep optional desktop d
 
 ### Wire contract
 
-The existing v1 newline-delimited protocol uses `protocol_version: 1`, `type`, string IDs, `method` and `params`, response `result` or structured `error`, and event `event` / `payload` / `timestamp`. Its envelope differs from [JSON-RPC 2.0](https://www.jsonrpc.org/specification). Preserve v1 for existing callers. Introduce strict JSON-RPC 2.0 as negotiated ReActor protocol v2, using one dispatcher and shared payload schemas. Do not silently reinterpret v1 frames.
+The existing v1 newline-delimited protocol uses `protocol_version: 1`, `type`, string IDs, `method` and `params`, response `result` or structured `error`, and event `event` / `payload` / `timestamp`. Its envelope differs from [JSON-RPC 2.0](https://www.jsonrpc.org/specification). Preserve v1 for existing callers. Introduce strict JSON-RPC 2.0 as negotiated Mellumi desktop protocol v2, using one dispatcher and shared payload schemas. Do not silently reinterpret v1 frames.
 
 - Use UTF-8, one JSON object per line, maximum 1,000,000 bytes including delimiter. Enforce bounds before decoding on both ends. Reject batches, unknown fields, wrong types, duplicates in flight and invalid versions. Reserve stdout for frames. Page large reads and use attachment IDs instead of raw files.
 - Start in v1 with `system.hello`. New peers advertise supported versions in params. The response includes selected protocol, backend version, message limit and actual capabilities. Switch only after mutual selection. A v1-only peer stays on v1 with unsupported controls disabled. Reject incompatible major versions before exposing services.
@@ -237,7 +237,7 @@ Record observed failures explicitly as FAIL in test reports. Keep failed work PA
 | S01 | Organize a workday with three focus sessions, breaks and priorities. | LIVE PASS + DESKTOP PASS. Observe genuine deltas, useful schedule, stored messages and reopened history. |
 | S02 | Research recent MCP developments with Exa and retrieve original announcements. | LIVE PASS + DESKTOP PASS. Inspect multiple real sources, dates, extraction, comparison and accurate cited briefing. |
 | S03 | Extract official MCP documentation with Firecrawl and Jina independently. | LIVE PASS for each available service. Verify title, main text, original URL, available metadata and missing-field handling. |
-| S04 | Compare three current open-source personal assistants. | LIVE PASS through ReActor. Inspect multiple searches, official repositories, retrieved capabilities and a linked comparison table. |
+| S04 | Compare three current open-source personal assistants. | LIVE PASS through Mellumi. Inspect multiple searches, official repositories, retrieved capabilities and a linked comparison table. |
 | S05 | Evaluate local versus hosted inference for frequent MCP use. | LIVE PASS. Trace the configured Decisions call, confidence, validated choice, uncertainty and comparison of latency, reliability, cost and tools without invented benchmarks. |
 | S06 | Research an open-source Python library and save a Markdown note. | LIVE PASS + DESKTOP PASS. Verify search, extraction, synthesis, approval, workspace path, file bytes, citations and reference. |
 | S07 | Remember a preference for concise technical reports with links. Ask again in another conversation, edit and delete. | DESKTOP PASS + LIVE PASS for recall. Verify provenance, restart, updated retrieval, opt-out and deletion. |
