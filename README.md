@@ -12,10 +12,11 @@
     <a href="#quick-start"><strong>Quick start</strong></a> ·
     <a href="#what-is-in-the-repository"><strong>What’s here</strong></a> ·
     <a href="#project-status"><strong>Status</strong></a> ·
-    <a href="#contribute"><strong>Contribute</strong></a> ·
+    <a href="CONTRIBUTING.md"><strong>Contribute</strong></a> ·
     <a href="#for-investors"><strong>Investors</strong></a> ·
     <a href="#api-credit-sponsors--technology-partners"><strong>Partners</strong></a> ·
-    <a href="#roadmap"><strong>Roadmap</strong></a>
+    <a href="ROADMAP.md"><strong>Roadmap</strong></a> ·
+    <a href="SECURITY.md"><strong>Security</strong></a>
   </p>
 </div>
 
@@ -158,13 +159,13 @@ The [architecture guide](docs/architecture.md), [configuration guide](docs/confi
 
 ## Roadmap
 
-The [implementation plan](docs/engineering/PLAN.md) and [ledger](docs/engineering/IMPLEMENTATION_LEDGER.md) track the work and its evidence. Current priorities include completing native desktop workflows, provider integrations, persistence and recovery, and Windows installer acceptance. No release date is set.
+The [public roadmap](ROADMAP.md), [implementation plan](docs/engineering/PLAN.md) and [ledger](docs/engineering/IMPLEMENTATION_LEDGER.md) track the work and its evidence. Current priorities include completing native desktop workflows, provider integrations, persistence and recovery, and Windows installer acceptance. No release date is set.
 
 ## Contribute
 
 Engineers, designers, technical writers and people testing the setup are welcome. Useful areas include desktop accessibility and UX, model compatibility, MCP integrations, memory and task recovery, security tests, and documentation.
 
-Start with [open issues](https://github.com/mshojaei77/mellumi/issues) and read [development instructions](docs/development.md). Keep credentials and private data out of issues and pull requests.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md), [open issues](https://github.com/mshojaei77/mellumi/issues) and the [development guide](docs/development.md). See [docs/EVALUATION.md](docs/EVALUATION.md) for evaluation practice and [docs/PROJECT_IDENTITY.md](docs/PROJECT_IDENTITY.md) for naming and compatibility context. Keep credentials and private data out of issues and pull requests.
 
 ## For investors
 
@@ -194,6 +195,10 @@ For a useful first conversation, share the service or endpoint, authentication a
 - **Investment and private collaboration:** [Request a private contact channel](https://github.com/mshojaei77/mellumi/issues/new?title=Request%20for%20a%20private%20conversation).
 - **Contributions and feedback:** [Browse issues](https://github.com/mshojaei77/mellumi/issues) or [submit a pull request](https://github.com/mshojaei77/mellumi/pulls).
 
-## License
+## Security and license
 
-Mellumi is available under the [MIT license](LICENSE).
+Read [SECURITY.md](SECURITY.md) and [security and cost controls](docs/security.md) before connecting tools or hosted providers. Local storage is not encrypted by the application; protect your device and exports. MCP servers are not automatically sandboxed. Model suggestions and tool output do not grant authority.
+
+Mellumi is distributed under the [MIT License](LICENSE). Existing copyright and third-party notices remain applicable. Source documents and external services retain their own terms.
+
+Mellumi is the product name; ReActMCP remains the engine/package identity. Historical ReActor technical identifiers are retained for compatibility until migration is verified.

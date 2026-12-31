@@ -1,10 +1,12 @@
 # Mellumi implementation ledger
 
-**Snapshot** 2026-12-31 · `feat/reactor-desktop-m1` at `aa9f703` · the Mellumi GitHub repository is `mshojaei77/mellumi`; draft PR [#10](https://github.com/mshojaei77/mellumi/pull/10) is open and unmerged. The application checkpoint is `bffa733`; later commits update this ledger and acceptance evidence.
+**Pre-sync snapshot** 2026-12-31 · `feat/reactor-desktop-m1` at `f068a7c` · the Mellumi GitHub repository is `mshojaei77/mellumi`; draft PR [#10](https://github.com/mshojaei77/mellumi/pull/10) is open and unmerged. The application checkpoint is `bffa733`; later commits update this ledger and acceptance evidence.
 
 Follow [AGENTS.md](../../AGENTS.md) for execution and [PLAN.md](PLAN.md) for scope, contracts and [release gates](PLAN.md#release-gates). This is the single progress record. Update affected rows after each coherent change with revision, checks, evidence level, remaining work and dependencies. Keep secrets and private payloads out of evidence.
 
 **Release state** — At application checkpoint `bffa733`, the locked offline suite passed (**434** Python tests); Ruff format/check, mypy (**51** files), desktop tests (**43**), typecheck/build, Rust format/check and **6** tests passed. `pnpm audit` found no known vulnerabilities. Native E2E passed **4/4** groups against both the release executable and a temporary NSIS installation. Version metadata aligns to **2.0.0** in `tauri.conf.json`, Cargo, `desktop/package.json` and Cargo.lock at `e6a01d6`; local desktop tests (43), typecheck, Vite build, Rust format check, locked Cargo check and 6 locked Rust tests passed. GitHub CI run [`53016291225`](https://github.com/mshojaei77/mellumi/actions/runs/53016291225) passed on source head `aa9f703`, including the Python 3.11/3.12/3.13 matrix, Docker build, Windows x64 installer/portable build, installed-backend smoke and portable backend smoke. Its downloaded artifact manifest matches PR merge ref `591521c6fef28687becfb8859bf789f3707e6554`; the clean-checkout record, `2.0.0` version, two package hashes and three `SHA256SUMS` entries were verified. The artifacts are unsigned. PyInstaller emitted non-fatal optional `fastmcp` and `pycparser` warnings in the local build. See [ACCEPTANCE_REPORT.md](ACCEPTANCE_REPORT.md), [acceptance-results.json](acceptance-results.json) and [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md). No S01–S12 scenario has full end-to-end evidence. Upgrade/data-preservation, screen-reader/contrast review, installed vault round-trip, live-provider validation and code signing remain outstanding. The user chose to skip live tests; no provider calls were made and those scenarios remain blocked. No release tag or public release exists.
+
+- **Latest pre-sync CI:** Run [`53019275830`](https://github.com/mshojaei77/mellumi/actions/runs/53019275830) passed all five jobs at PR head `f068a7c` (Python 3.11/3.12/3.13, Docker, and Windows package/backend smoke). This was before integrating the newer `main`; no provider calls were made.
 
 ### Current desktop consumer MVP — 2026-12-27
 
@@ -102,6 +104,15 @@ Follow [AGENTS.md](../../AGENTS.md) for execution and [PLAN.md](PLAN.md) for sco
 - **Frontend evidence:** `pnpm --dir desktop test` — **43 passed**; `pnpm --dir desktop typecheck` and `pnpm --dir desktop build` pass. The release executable rebuilt with `cargo build --release --locked --features tauri/custom-protocol --manifest-path desktop/src-tauri/Cargo.toml`.
 - **Windows package evidence:** After this integration, `pnpm --dir desktop tauri:build:windows` produced current unsigned, dirty-checkout artifacts under `build/mellumi-final-local-smoke-2026-12-30/`. NSIS install/backend/uninstall, portable layout/backend smoke and artifact checksums passed. This does not establish installed-app UI or upgrade/data-preservation behavior.
 - **Limits:** No provider request was made. Installed-app UI, upgrade/data-preservation, clean-runner CI, screen-reader/contrast review and S01–S12 remain outstanding.
+
+## Documentation update — Mellumi public identity
+
+The public repository is now mellumi. A documentation-only refresh against main revision `9623d87` retains the historical engineering checkpoints below, adds a public roadmap and clarifies the initial desktop implementation, old runtime identifiers and release limits. The existing MIT license is preserved. No new runtime tests, live calls, native UI or installer acceptance were performed. Historical branch-specific blockers and results below are evidence from their original sessions, not current re-verification. Follow the current branch and actual evidence for subsequent work.
+
+## Main sync — 2027-01-01
+
+- Integrated `origin/main` at `9241f3c` into the release-candidate branch. Resolved documentation overlaps in `AGENTS.md`, `CHANGELOG.md` and `README.md`; retained the approved tagline, compatibility contracts, MIT/sponsorship content and the newer public roadmap, contribution, security and evaluation documents.
+- `git diff --check` and the README's local-link check passed. The sync changes documentation only; CI for the integrated revision is pending. No provider request, artifact publication, release tag or public release was made. The user authorized merging without a release; remaining acceptance blockers are unchanged.
 
 ## Phase 0 — Establish the real state
 
