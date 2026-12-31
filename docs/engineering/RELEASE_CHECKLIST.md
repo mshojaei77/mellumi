@@ -4,10 +4,10 @@
 
 ## Evidence gates
 
-- [x] Python quality/test matrix (3.11, 3.12, 3.13) passed in GitHub Actions run [53003833135](https://github.com/mshojaei77/mellumi/actions/runs/53003833135).
+- [x] Python quality/test matrix (3.11, 3.12, 3.13) passed in GitHub Actions run [53016291225](https://github.com/mshojaei77/mellumi/actions/runs/53016291225).
 - [x] Docker image build passed in the same run.
-- [x] Windows x64 installer and portable ZIP built on a clean runner; installed and portable backend smokes passed.
-- [x] Downloaded CI manifest revision matched PR merge ref `72ce3781aa06aa74d38706b6e661d8c85875a656`; recomputed two package hashes and all three `SHA256SUMS` entries matched.
+- [x] Windows x64 2.0.0 installer and portable ZIP built on a clean runner; installed and portable backend smokes passed.
+- [x] Downloaded CI manifest revision matched PR merge ref `591521c6fef28687becfb8859bf789f3707e6554`; recomputed two package hashes and all three `SHA256SUMS` entries matched.
 - [x] Local Windows native E2E passed 4/4 groups against both the release executable and temporary NSIS install. Scope is recorded in `ACCEPTANCE_REPORT.md`.
 - [ ] Complete S01–S12 at the evidence levels in `PLAN.md`. Current statuses are in `acceptance-results.json`; no scenario is a full PASS.
 - [ ] Complete S01–S08 and S11–S12 live-provider evidence. The user chose to skip live tests for this pass; make no provider calls and keep these scenarios blocked.
@@ -15,7 +15,7 @@
 
 ## Release-content gates
 
-- [ ] Verify a clean-runner `2.0.0` installer and portable ZIP. Tauri config, Cargo, desktop package and Cargo lock now align; the verified `0.1.0` CI artifacts are historical only.
+- [x] Verify version alignment: Python package, changelog, Tauri config, Cargo, desktop package, Cargo lock and clean-runner artifacts all declare 2.0.0.
 - [ ] Review README installation/first-run instructions, limitations, SECURITY.md, PRIVACY.md and third-party notices against verified shipped behavior.
 - [ ] Produce final acceptance reports tied to the exact release revision and artifact checksums.
 - [ ] Configure and verify code signing, or obtain an explicit decision changing the signing requirement. Current artifacts are unsigned; signing is not configured.

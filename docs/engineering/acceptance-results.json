@@ -6,11 +6,11 @@
   "source": {
     "repository": "https://github.com/mshojaei77/mellumi",
     "branch": "feat/reactor-desktop-m1",
-    "head_revision": "e6a01d6b86a8cbb2a193a73d0bbc2fe1f3c79242",
+    "head_revision": "aa9f703201a74b032baa2f6d446fcd4360a0a73e",
     "candidate_version": "2.0.0",
     "pull_request": 10,
     "pull_request_state": "open_draft_unmerged",
-    "merge_revision_at_artifact_verification": "72ce3781aa06aa74d38706b6e661d8c85875a656"
+    "merge_revision_at_artifact_verification": "591521c6fef28687becfb8859bf789f3707e6554"
   },
   "environment": {
     "local": {
@@ -18,9 +18,9 @@
       "architecture": "x64"
     },
     "ci": {
-      "run_id": 53003833135,
-      "run_url": "https://github.com/mshojaei77/mellumi/actions/runs/53003833135",
-      "head_revision": "83c544da7d90a473bf3620c69abb7ae903dfbc73",
+      "run_id": 53016291225,
+      "run_url": "https://github.com/mshojaei77/mellumi/actions/runs/53016291225",
+      "head_revision": "aa9f703201a74b032baa2f6d446fcd4360a0a73e",
       "runners": {
         "python_matrix_and_docker": "ubuntu-latest",
         "desktop_package_and_smoke": "windows-latest"
@@ -79,31 +79,30 @@
     ]
   },
   "ci_artifact": {
-    "artifact_version": "0.1.0",
-    "manifest_revision": "72ce3781aa06aa74d38706b6e661d8c85875a656",
+    "artifact_version": "2.0.0",
+    "manifest_revision": "591521c6fef28687becfb8859bf789f3707e6554",
     "working_tree_clean": true,
     "signed": false,
-    "local_download_path": "build/remote-ci-53003833135/mellumi-windows-x64-72ce3781aa06aa74d38706b6e661d8c85875a656/",
+    "local_download_path": "build/remote-ci-53016291225/mellumi-windows-x64-591521c6fef28687becfb8859bf789f3707e6554/",
     "sha256sums_entries_verified": 3,
     "artifacts": [
       {
-        "file": "Mellumi_0.1.0_x64-setup.exe",
-        "sha256": "ac5faf3dd38c3f7b1dd008ef9a0f68defeb618f7873485535e3b750d81d1f803"
+        "file": "Mellumi_2.0.0_x64-setup.exe",
+        "sha256": "999c20b9610c681e9ae744fc4d45dab36e280399c601c58fb29bb69e954c0ae3"
       },
       {
-        "file": "Mellumi_0.1.0_x64-portable.zip",
-        "sha256": "d40ea969a461ae37dc3edfab5e058041dd34bf2263b50e4655e41846f5953586"
+        "file": "Mellumi_2.0.0_x64-portable.zip",
+        "sha256": "9a67021eb73e020088bcc9cb8dcc40b534fa3b655ec6c96b6156ceac1e62e79b"
       },
       {
         "file": "release-manifest.json",
-        "sha256": "b42c32c7b24aff4df4f4ba7f5d622f8733a4b04ab20ee943314a6a21399b8ec9"
+        "sha256": "a0a68bb9f3ef50830beb8db10b91a6ed19ea07d02fb6d6ea6e19769f2b410567"
       }
     ],
     "limitations": [
       "CI runs package/install/backend and portable ZIP smoke tests, not native UI E2E",
       "CI artifacts are unsigned validation artifacts",
-      "Artifact retention is 14 days",
-      "This verified artifact predates version alignment and is 0.1.0, not the 2.0.0 candidate"
+      "Artifact retention is 14 days"
     ]
   },
   "live_validation": {
@@ -211,7 +210,7 @@
     "screen_reader_and_contrast": "unverified",
     "installed_os_vault_round_trip": "unverified",
     "code_signing": "not configured; artifacts unsigned",
-    "version_alignment": "metadata aligned to 2.0.0 at e6a01d6; pending clean-runner 2.0.0 artifact verification",
+    "version_alignment": "verified: Python package, changelog, Tauri config, Cargo, desktop package, and clean-runner artifacts all 2.0.0",
     "release_documentation_review": "incomplete",
     "release_tag_or_public_release": "none"
   }
