@@ -1,0 +1,32 @@
+# Mellumi release checklist
+
+**Current state:** blocked; PR #10 is draft and unmerged. This checklist is not approval to merge, tag or publish.
+
+## Evidence gates
+
+- [x] Python quality/test matrix (3.11, 3.12, 3.13) passed in GitHub Actions run [53000504136](https://github.com/mshojaei77/mellumi/actions/runs/53000504136).
+- [x] Docker image build passed in the same run.
+- [x] Windows x64 installer and portable ZIP built on a clean runner; installed and portable backend smokes passed.
+- [x] Downloaded CI manifest revision matched PR merge ref `8447ac7984ca7803c6b5e0c165b672029752908d`; recomputed two package hashes and all three `SHA256SUMS` entries matched.
+- [x] Local Windows native E2E passed 4/4 groups against both the release executable and temporary NSIS install. Scope is recorded in `ACCEPTANCE_REPORT.md`.
+- [ ] Complete S01–S12 at the evidence levels in `PLAN.md`. Current statuses are in `acceptance-results.json`; no scenario is a full PASS.
+- [ ] Confirm credential rotation and spend headroom below US$5 before making any live provider call. Keep live credentials out of CI.
+- [ ] Complete native screen-reader/contrast review, installed OS-vault credential round-trip, upgrade/data-preservation, and remaining crash/restart/quit checks.
+
+## Release-content gates
+
+- [ ] Resolve the version mismatch: Python package and unreleased changelog are 2.0.0; Tauri/Cargo and current CI artifacts are 0.1.0.
+- [ ] Review README installation/first-run instructions, limitations, SECURITY.md, PRIVACY.md and third-party notices against verified shipped behavior.
+- [ ] Produce final acceptance reports tied to the exact release revision and artifact checksums.
+- [ ] Configure and verify code signing, or obtain an explicit decision changing the signing requirement. Current artifacts are unsigned; signing is not configured.
+- [ ] Rebuild final installer and portable ZIP from the exact approved release revision; verify manifest, checksums, clean checkout and signatures.
+
+## Authorized publication sequence
+
+Do not proceed until every required gate above is evidenced and the user explicitly authorizes publication.
+
+1. Update the draft PR with final evidence and obtain review.
+2. Ask for explicit authorization before merging to `main`.
+3. After merge, build and verify the release artifacts from the exact release commit.
+4. Ask for explicit authorization before creating/pushing a version tag or publishing a GitHub release/package.
+5. Publish only the verified artifacts and matching release notes; retain the manifest, checksums and acceptance reports.

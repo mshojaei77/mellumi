@@ -1,0 +1,215 @@
+{
+  "schema_version": 1,
+  "assessment_date": "2026-12-31",
+  "project": "Mellumi",
+  "verdict": "NOT_PUBLISH_READY",
+  "source": {
+    "repository": "https://github.com/mshojaei77/mellumi",
+    "branch": "feat/reactor-desktop-m1",
+    "head_revision": "766fce41f3db6aa38eb3b1d365608cb866ad70d4",
+    "pull_request": 10,
+    "pull_request_state": "open_draft_unmerged",
+    "merge_revision_at_artifact_verification": "8447ac7984ca7803c6b5e0c165b672029752908d"
+  },
+  "environment": {
+    "local": {
+      "os": "Windows 11 Pro 10.0.26300",
+      "architecture": "x64"
+    },
+    "ci": {
+      "run_id": 53000504136,
+      "run_url": "https://github.com/mshojaei77/mellumi/actions/runs/53000504136",
+      "head_revision": "766fce41f3db6aa38eb3b1d365608cb866ad70d4",
+      "runners": {
+        "python_matrix_and_docker": "ubuntu-latest",
+        "desktop_package_and_smoke": "windows-latest"
+      },
+      "conclusion": "success"
+    }
+  },
+  "offline_validation": {
+    "application_checkpoint": "bffa733",
+    "python_tests": {
+      "passed": 434,
+      "scope": "locked offline suite"
+    },
+    "ruff_format_check": "passed",
+    "ruff_check": "passed",
+    "mypy": {
+      "status": "passed",
+      "files": 51
+    },
+    "desktop_tests": {
+      "passed": 43,
+      "typecheck": "passed",
+      "vite_build": "passed"
+    },
+    "rust": {
+      "format_check": "passed",
+      "check": "passed",
+      "tests_passed": 6
+    },
+    "pnpm_audit": "no known vulnerabilities reported"
+  },
+  "native_evidence": {
+    "release_executable": {
+      "status": "passed",
+      "groups_passed": 4,
+      "groups_total": 4,
+      "evidence_path": "build/native-e2e/20261231-193500373-57b3fc45/"
+    },
+    "temporary_nsis_install": {
+      "status": "passed",
+      "groups_passed": 4,
+      "groups_total": 4,
+      "evidence_path": "build/native-e2e/20261231-193658092-8cdfc906/"
+    },
+    "scope": [
+      "onboarding",
+      "Feed, Ideas, Goals and Library",
+      "Settings, connectors, themes and responsive layouts",
+      "sidebar and side-chat lifecycle"
+    ],
+    "limitations": [
+      "Does not establish any complete S01-S12 scenario",
+      "Does not establish live provider behavior",
+      "Does not establish upgrade or user-data preservation",
+      "Does not establish screen-reader or contrast acceptance"
+    ]
+  },
+  "ci_artifact": {
+    "manifest_revision": "8447ac7984ca7803c6b5e0c165b672029752908d",
+    "working_tree_clean": true,
+    "signed": false,
+    "local_download_path": "build/remote-ci-53000504136/mellumi-windows-x64-8447ac7984ca7803c6b5e0c165b672029752908d/",
+    "sha256sums_entries_verified": 3,
+    "artifacts": [
+      {
+        "file": "Mellumi_0.1.0_x64-setup.exe",
+        "sha256": "dcc463bc3f5c9786cfc00f5b05909a1a45c70d96b11020a24a56785931a151a7"
+      },
+      {
+        "file": "Mellumi_0.1.0_x64-portable.zip",
+        "sha256": "47ffab5b0418af33c8da9ef063f8844a3ad1ada31aa9379bf5bc7d560efbdb90"
+      },
+      {
+        "file": "release-manifest.json",
+        "sha256": "300edf3ea81908d117a6362ae01345a9bd932cc726e10ad1cd565918bc762e09"
+      }
+    ],
+    "limitations": [
+      "CI runs package/install/backend and portable ZIP smoke tests, not native UI E2E",
+      "CI artifacts are unsigned validation artifacts",
+      "Artifact retention is 14 days"
+    ]
+  },
+  "live_validation": {
+    "status": "blocked",
+    "providers": [],
+    "models": [],
+    "calls_made_during_this_assessment": 0,
+    "spend_usd_during_this_assessment": 0.0,
+    "account_headroom_verified": false,
+    "prerequisites": [
+      "User confirms credential rotation",
+      "User confirms spend headroom below USD 5"
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "S01",
+      "status": "BLOCKED",
+      "required_evidence": ["LIVE PASS", "DESKTOP PASS"],
+      "observed_evidence": [],
+      "remaining": "Run the genuine workday-planning chat through the desktop, verify useful streaming output, persist it and reopen history."
+    },
+    {
+      "id": "S02",
+      "status": "BLOCKED",
+      "required_evidence": ["LIVE PASS", "DESKTOP PASS"],
+      "observed_evidence": [],
+      "remaining": "Run integrated Exa research in the desktop and verify current primary-source content, dates and citations."
+    },
+    {
+      "id": "S03",
+      "status": "BLOCKED",
+      "required_evidence": ["LIVE PASS for each available service"],
+      "observed_evidence": [],
+      "remaining": "Exercise Firecrawl and Jina independently through Mellumi and validate content, source URL and metadata."
+    },
+    {
+      "id": "S04",
+      "status": "BLOCKED",
+      "required_evidence": ["LIVE PASS"],
+      "observed_evidence": [],
+      "remaining": "Inspect three current repositories through the app and verify the linked comparison against retrieved sources."
+    },
+    {
+      "id": "S05",
+      "status": "BLOCKED",
+      "required_evidence": ["LIVE PASS"],
+      "observed_evidence": [],
+      "remaining": "Verify the configured Decisions adapter, validated choice/confidence, uncertainty and evidence-grounded comparison."
+    },
+    {
+      "id": "S06",
+      "status": "BLOCKED",
+      "required_evidence": ["LIVE PASS", "DESKTOP PASS"],
+      "observed_evidence": ["Native Library CRUD was exercised separately; it is not this scenario."],
+      "remaining": "Complete official-doc research, approval, write to the workspace, then verify file bytes, citations and durable reference."
+    },
+    {
+      "id": "S07",
+      "status": "BLOCKED",
+      "required_evidence": ["DESKTOP PASS", "LIVE PASS"],
+      "observed_evidence": ["Offline persistence and memory-preference regressions passed; full scenario not run."],
+      "remaining": "Perform cross-conversation recall, edit and deletion through the app, including restart and retrieval opt-out."
+    },
+    {
+      "id": "S08",
+      "status": "BLOCKED",
+      "required_evidence": ["DESKTOP PASS", "LIVE PASS"],
+      "observed_evidence": ["Scheduler implementation and offline task tests passed; scheduled research scenario not run."],
+      "remaining": "Schedule, restart, observe exactly one due execution, persisted result/history and notification."
+    },
+    {
+      "id": "S09",
+      "status": "PARTIAL",
+      "required_evidence": ["DESKTOP PASS", "OFFLINE PASS"],
+      "observed_evidence": ["Offline operation-bound approval regressions passed for allow/deny, expiry, cancellation, binding and redaction."],
+      "remaining": "Exercise the approval UI and hostile attachment/tool-result cases end to end; verify no effects before approval and one approved write."
+    },
+    {
+      "id": "S10",
+      "status": "PARTIAL",
+      "required_evidence": ["OFFLINE PASS per injected case", "DESKTOP PASS", "LIVE PASS for restored service"],
+      "observed_evidence": ["The full offline suite and current CI passed; no complete scenario-to-test matrix was recorded."],
+      "remaining": "Map each injected failure to an offline test and desktop error/recovery check; verify restored live service after prerequisites are confirmed."
+    },
+    {
+      "id": "S11",
+      "status": "BLOCKED",
+      "required_evidence": ["DESKTOP PASS", "LIVE PASS"],
+      "observed_evidence": ["Native E2E passed 4/4 component/workspace groups; they do not cover the full workflow."],
+      "remaining": "Complete and correlate the specified real desktop workflow through restart with an authorized provider."
+    },
+    {
+      "id": "S12",
+      "status": "BLOCKED",
+      "required_evidence": ["INSTALLED PASS", "LIVE PASS"],
+      "observed_evidence": ["Clean-runner install/backend/uninstall smokes passed; local native E2E passed against a temporary NSIS installation."],
+      "remaining": "Verify installed first-run/provider setup, persistent data through restart and upgrade, and uninstall data preservation."
+    }
+  ],
+  "release_gates": {
+    "all_scenarios_passed": false,
+    "clean_runner_ci": "passed for defined workflow scope",
+    "upgrade_and_data_preservation": "unverified",
+    "screen_reader_and_contrast": "unverified",
+    "installed_os_vault_round_trip": "unverified",
+    "code_signing": "not configured; artifacts unsigned",
+    "version_alignment": "unresolved: Python package and changelog 2.0.0; Tauri/Cargo and CI artifacts 0.1.0",
+    "release_documentation_review": "incomplete",
+    "release_tag_or_public_release": "none"
+  }
+}
