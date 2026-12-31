@@ -4,10 +4,10 @@
 
 ## Evidence gates
 
-- [x] Python quality/test matrix (3.11, 3.12, 3.13) passed in GitHub Actions run [53000504136](https://github.com/mshojaei77/mellumi/actions/runs/53000504136).
+- [x] Python quality/test matrix (3.11, 3.12, 3.13) passed in GitHub Actions run [53003833135](https://github.com/mshojaei77/mellumi/actions/runs/53003833135).
 - [x] Docker image build passed in the same run.
 - [x] Windows x64 installer and portable ZIP built on a clean runner; installed and portable backend smokes passed.
-- [x] Downloaded CI manifest revision matched PR merge ref `8447ac7984ca7803c6b5e0c165b672029752908d`; recomputed two package hashes and all three `SHA256SUMS` entries matched.
+- [x] Downloaded CI manifest revision matched PR merge ref `72ce3781aa06aa74d38706b6e661d8c85875a656`; recomputed two package hashes and all three `SHA256SUMS` entries matched.
 - [x] Local Windows native E2E passed 4/4 groups against both the release executable and temporary NSIS install. Scope is recorded in `ACCEPTANCE_REPORT.md`.
 - [ ] Complete S01–S12 at the evidence levels in `PLAN.md`. Current statuses are in `acceptance-results.json`; no scenario is a full PASS.
 - [ ] Confirm credential rotation and spend headroom below US$5 before making any live provider call. Keep live credentials out of CI.

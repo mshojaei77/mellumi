@@ -4,7 +4,7 @@
 
 **Verdict:** **NOT PUBLISH-READY**
 
-**Source:** `feat/reactor-desktop-m1` at `766fce41f3db6aa38eb3b1d365608cb866ad70d4`
+**Source:** `feat/reactor-desktop-m1` at `83c544da7d90a473bf3620c69abb7ae903dfbc73`
 
 **Review:** [Draft PR #10](https://github.com/mshojaei77/mellumi/pull/10), open and unmerged
 **Machine-readable results:** [`acceptance-results.json`](acceptance-results.json)
@@ -14,8 +14,8 @@ This is a current evidence report, not release sign-off. No S01–S12 scenario h
 ## Environment and evidence scope
 
 - Local native validation ran on Windows 11 Pro `10.0.26300`, x64.
-- GitHub Actions run [53000504136](https://github.com/mshojaei77/mellumi/actions/runs/53000504136) passed at PR head `766fce41f3db6aa38eb3b1d365608cb866ad70d4`. The workflow used `ubuntu-latest` for its Python 3.11/3.12/3.13 matrix and Docker image build, and `windows-latest` for desktop packaging and smoke tests.
-- The PR merge ref at artifact verification was `8447ac7984ca7803c6b5e0c165b672029752908d`.
+- GitHub Actions run [53003833135](https://github.com/mshojaei77/mellumi/actions/runs/53003833135) passed at PR head `83c544da7d90a473bf3620c69abb7ae903dfbc73`. The workflow used `ubuntu-latest` for its Python 3.11/3.12/3.13 matrix and Docker image build, and `windows-latest` for desktop packaging and smoke tests.
+- The PR merge ref at artifact verification was `72ce3781aa06aa74d38706b6e661d8c85875a656`.
 - Locked local checks at application checkpoint `bffa733` passed: 434 offline Python tests; Ruff format/check; mypy on 51 files; 43 desktop tests, TypeScript typecheck and Vite build; Rust format/check and 6 tests; and `pnpm audit` with no known vulnerabilities.
 - Local native E2E passed 4/4 groups against the release executable and 4/4 against a temporary NSIS installation. These groups cover onboarding, Feed/Ideas/Goals/Library, Settings/connectors/themes/responsive layouts, and sidebar/side-chat behavior. They do not constitute S01–S12 acceptance.
 - The clean-runner Windows job built, installed and smoke-tested the NSIS package, extracted and smoke-tested the portable ZIP, and uploaded artifacts. It did **not** run native UI E2E.
@@ -42,19 +42,19 @@ The machine-readable file records each result and its evidence limitations. `PAR
 
 ## CI artifact verification
 
-Run `53000504136` completed successfully: Python quality/test jobs for 3.11, 3.12 and 3.13; Docker image build; and Windows x64 package/install/backend and portable ZIP smoke job.
+Run `53003833135` completed successfully: Python quality/test jobs for 3.11, 3.12 and 3.13; Docker image build; and Windows x64 package/install/backend and portable ZIP smoke job.
 
 Downloaded files are available locally under the ignored path:
 
-`build/remote-ci-53000504136/mellumi-windows-x64-8447ac7984ca7803c6b5e0c165b672029752908d/`
+`build/remote-ci-53003833135/mellumi-windows-x64-72ce3781aa06aa74d38706b6e661d8c85875a656/`
 
 The manifest revision matches the PR merge ref, records a clean checkout and `signed: false`, and the two package hashes plus all three `SHA256SUMS` entries were recomputed and matched.
 
 | Artifact | SHA-256 |
 |---|---|
-| `Mellumi_0.1.0_x64-setup.exe` | `dcc463bc3f5c9786cfc00f5b05909a1a45c70d96b11020a24a56785931a151a7` |
-| `Mellumi_0.1.0_x64-portable.zip` | `47ffab5b0418af33c8da9ef063f8844a3ad1ada31aa9379bf5bc7d560efbdb90` |
-| `release-manifest.json` | `300edf3ea81908d117a6362ae01345a9bd932cc726e10ad1cd565918bc762e09` |
+| `Mellumi_0.1.0_x64-setup.exe` | `ac5faf3dd38c3f7b1dd008ef9a0f68defeb618f7873485535e3b750d81d1f803` |
+| `Mellumi_0.1.0_x64-portable.zip` | `d40ea969a461ae37dc3edfab5e058041dd34bf2263b50e4655e41846f5953586` |
+| `release-manifest.json` | `b42c32c7b24aff4df4f4ba7f5d622f8733a4b04ab20ee943314a6a21399b8ec9` |
 
 These are unsigned CI validation artifacts, not a release. The workflow artifact is retained for 14 days.
 

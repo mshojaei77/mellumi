@@ -6,10 +6,10 @@
   "source": {
     "repository": "https://github.com/mshojaei77/mellumi",
     "branch": "feat/reactor-desktop-m1",
-    "head_revision": "766fce41f3db6aa38eb3b1d365608cb866ad70d4",
+    "head_revision": "83c544da7d90a473bf3620c69abb7ae903dfbc73",
     "pull_request": 10,
     "pull_request_state": "open_draft_unmerged",
-    "merge_revision_at_artifact_verification": "8447ac7984ca7803c6b5e0c165b672029752908d"
+    "merge_revision_at_artifact_verification": "72ce3781aa06aa74d38706b6e661d8c85875a656"
   },
   "environment": {
     "local": {
@@ -17,9 +17,9 @@
       "architecture": "x64"
     },
     "ci": {
-      "run_id": 53000504136,
-      "run_url": "https://github.com/mshojaei77/mellumi/actions/runs/53000504136",
-      "head_revision": "766fce41f3db6aa38eb3b1d365608cb866ad70d4",
+      "run_id": 53003833135,
+      "run_url": "https://github.com/mshojaei77/mellumi/actions/runs/53003833135",
+      "head_revision": "83c544da7d90a473bf3620c69abb7ae903dfbc73",
       "runners": {
         "python_matrix_and_docker": "ubuntu-latest",
         "desktop_package_and_smoke": "windows-latest"
@@ -78,23 +78,23 @@
     ]
   },
   "ci_artifact": {
-    "manifest_revision": "8447ac7984ca7803c6b5e0c165b672029752908d",
+    "manifest_revision": "72ce3781aa06aa74d38706b6e661d8c85875a656",
     "working_tree_clean": true,
     "signed": false,
-    "local_download_path": "build/remote-ci-53000504136/mellumi-windows-x64-8447ac7984ca7803c6b5e0c165b672029752908d/",
+    "local_download_path": "build/remote-ci-53003833135/mellumi-windows-x64-72ce3781aa06aa74d38706b6e661d8c85875a656/",
     "sha256sums_entries_verified": 3,
     "artifacts": [
       {
         "file": "Mellumi_0.1.0_x64-setup.exe",
-        "sha256": "dcc463bc3f5c9786cfc00f5b05909a1a45c70d96b11020a24a56785931a151a7"
+        "sha256": "ac5faf3dd38c3f7b1dd008ef9a0f68defeb618f7873485535e3b750d81d1f803"
       },
       {
         "file": "Mellumi_0.1.0_x64-portable.zip",
-        "sha256": "47ffab5b0418af33c8da9ef063f8844a3ad1ada31aa9379bf5bc7d560efbdb90"
+        "sha256": "d40ea969a461ae37dc3edfab5e058041dd34bf2263b50e4655e41846f5953586"
       },
       {
         "file": "release-manifest.json",
-        "sha256": "300edf3ea81908d117a6362ae01345a9bd932cc726e10ad1cd565918bc762e09"
+        "sha256": "b42c32c7b24aff4df4f4ba7f5d622f8733a4b04ab20ee943314a6a21399b8ec9"
       }
     ],
     "limitations": [
