@@ -6,7 +6,8 @@
   "source": {
     "repository": "https://github.com/mshojaei77/mellumi",
     "branch": "feat/reactor-desktop-m1",
-    "head_revision": "83c544da7d90a473bf3620c69abb7ae903dfbc73",
+    "head_revision": "e6a01d6b86a8cbb2a193a73d0bbc2fe1f3c79242",
+    "candidate_version": "2.0.0",
     "pull_request": 10,
     "pull_request_state": "open_draft_unmerged",
     "merge_revision_at_artifact_verification": "72ce3781aa06aa74d38706b6e661d8c85875a656"
@@ -78,6 +79,7 @@
     ]
   },
   "ci_artifact": {
+    "artifact_version": "0.1.0",
     "manifest_revision": "72ce3781aa06aa74d38706b6e661d8c85875a656",
     "working_tree_clean": true,
     "signed": false,
@@ -100,19 +102,20 @@
     "limitations": [
       "CI runs package/install/backend and portable ZIP smoke tests, not native UI E2E",
       "CI artifacts are unsigned validation artifacts",
-      "Artifact retention is 14 days"
+      "Artifact retention is 14 days",
+      "This verified artifact predates version alignment and is 0.1.0, not the 2.0.0 candidate"
     ]
   },
   "live_validation": {
     "status": "blocked",
+    "user_decision": "Skip live-provider tests",
     "providers": [],
     "models": [],
     "calls_made_during_this_assessment": 0,
     "spend_usd_during_this_assessment": 0.0,
     "account_headroom_verified": false,
     "prerequisites": [
-      "User confirms credential rotation",
-      "User confirms spend headroom below USD 5"
+      "Live-provider acceptance was intentionally skipped; all scenarios requiring live evidence remain blocked"
     ]
   },
   "scenarios": [
@@ -208,7 +211,7 @@
     "screen_reader_and_contrast": "unverified",
     "installed_os_vault_round_trip": "unverified",
     "code_signing": "not configured; artifacts unsigned",
-    "version_alignment": "unresolved: Python package and changelog 2.0.0; Tauri/Cargo and CI artifacts 0.1.0",
+    "version_alignment": "metadata aligned to 2.0.0 at e6a01d6; pending clean-runner 2.0.0 artifact verification",
     "release_documentation_review": "incomplete",
     "release_tag_or_public_release": "none"
   }

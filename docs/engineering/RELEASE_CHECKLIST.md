@@ -10,12 +10,12 @@
 - [x] Downloaded CI manifest revision matched PR merge ref `72ce3781aa06aa74d38706b6e661d8c85875a656`; recomputed two package hashes and all three `SHA256SUMS` entries matched.
 - [x] Local Windows native E2E passed 4/4 groups against both the release executable and temporary NSIS install. Scope is recorded in `ACCEPTANCE_REPORT.md`.
 - [ ] Complete S01–S12 at the evidence levels in `PLAN.md`. Current statuses are in `acceptance-results.json`; no scenario is a full PASS.
-- [ ] Confirm credential rotation and spend headroom below US$5 before making any live provider call. Keep live credentials out of CI.
+- [ ] Complete S01–S08 and S11–S12 live-provider evidence. The user chose to skip live tests for this pass; make no provider calls and keep these scenarios blocked.
 - [ ] Complete native screen-reader/contrast review, installed OS-vault credential round-trip, upgrade/data-preservation, and remaining crash/restart/quit checks.
 
 ## Release-content gates
 
-- [ ] Resolve the version mismatch: Python package and unreleased changelog are 2.0.0; Tauri/Cargo and current CI artifacts are 0.1.0.
+- [ ] Verify a clean-runner `2.0.0` installer and portable ZIP. Tauri config, Cargo, desktop package and Cargo lock now align; the verified `0.1.0` CI artifacts are historical only.
 - [ ] Review README installation/first-run instructions, limitations, SECURITY.md, PRIVACY.md and third-party notices against verified shipped behavior.
 - [ ] Produce final acceptance reports tied to the exact release revision and artifact checksums.
 - [ ] Configure and verify code signing, or obtain an explicit decision changing the signing requirement. Current artifacts are unsigned; signing is not configured.

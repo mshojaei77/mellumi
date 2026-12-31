@@ -4,7 +4,7 @@
 
 **Verdict:** **NOT PUBLISH-READY**
 
-**Source:** `feat/reactor-desktop-m1` at `83c544da7d90a473bf3620c69abb7ae903dfbc73`
+**Source:** `feat/reactor-desktop-m1` at `e6a01d6` (desktop version alignment)
 
 **Review:** [Draft PR #10](https://github.com/mshojaei77/mellumi/pull/10), open and unmerged
 **Machine-readable results:** [`acceptance-results.json`](acceptance-results.json)
@@ -19,6 +19,7 @@ This is a current evidence report, not release sign-off. No S01–S12 scenario h
 - Locked local checks at application checkpoint `bffa733` passed: 434 offline Python tests; Ruff format/check; mypy on 51 files; 43 desktop tests, TypeScript typecheck and Vite build; Rust format/check and 6 tests; and `pnpm audit` with no known vulnerabilities.
 - Local native E2E passed 4/4 groups against the release executable and 4/4 against a temporary NSIS installation. These groups cover onboarding, Feed/Ideas/Goals/Library, Settings/connectors/themes/responsive layouts, and sidebar/side-chat behavior. They do not constitute S01–S12 acceptance.
 - The clean-runner Windows job built, installed and smoke-tested the NSIS package, extracted and smoke-tested the portable ZIP, and uploaded artifacts. It did **not** run native UI E2E.
+- At `e6a01d6`, the Tauri config, Rust package, desktop package and Cargo lock all declare `2.0.0`. Local verification passed: 43 desktop tests, TypeScript typecheck, Vite production build, Rust format check, locked Cargo check, and 6 locked Rust tests. The available CI artifact below predates this change and is still a `0.1.0` artifact; a clean-runner `2.0.0` build is pending.
 - The local package emitted non-fatal PyInstaller hidden-import/collection warnings involving optional `fastmcp` and `pycparser` tables. They were not represented as successful inclusion checks.
 
 ## Scenario results
@@ -56,14 +57,14 @@ The manifest revision matches the PR merge ref, records a clean checkout and `si
 | `Mellumi_0.1.0_x64-portable.zip` | `d40ea969a461ae37dc3edfab5e058041dd34bf2263b50e4655e41846f5953586` |
 | `release-manifest.json` | `b42c32c7b24aff4df4f4ba7f5d622f8733a4b04ab20ee943314a6a21399b8ec9` |
 
-These are unsigned CI validation artifacts, not a release. The workflow artifact is retained for 14 days.
+These are unsigned, historical `0.1.0` CI validation artifacts, not a release and not evidence for the aligned `2.0.0` candidate. The workflow artifact is retained for 14 days.
 
 ## Blocking gates and next actions
 
-1. **Live validation:** The user must confirm credential rotation and spend headroom below US$5 before any live provider calls. No provider calls were made in this assessment; its live-test spend is $0.00. Account headroom was not checked.
+1. **Live validation:** The user chose to skip live-provider tests. No provider calls were made in this assessment; its live-test spend is $0.00. Account headroom was not checked, and all scenarios requiring live evidence remain blocked.
 2. **Scenario evidence:** Complete S01–S12 at the evidence levels specified in `PLAN.md`, using the real desktop and isolated data. Record actual provider/model, redacted evidence, latency, usage and cost only when observed.
 3. **Desktop and data lifecycle:** Complete screen-reader/contrast review, installed-app OS-vault round-trip, upgrade/data-preservation, and remaining crash/restart/quit and task-recovery checks.
-4. **Version and release docs:** Resolve the visible version difference (`pyproject.toml` and unreleased `CHANGELOG.md` are 2.0.0; Tauri/Cargo and the CI artifacts are 0.1.0). Review README, SECURITY, PRIVACY and third-party notices against shipped behavior.
+4. **Version and release docs:** Metadata now aligns to `2.0.0` in `tauri.conf.json`, Cargo, and `desktop/package.json`. Verify a clean-runner `2.0.0` installer and portable ZIP, then review README, SECURITY, PRIVACY and third-party notices against shipped behavior. The verified `0.1.0` artifacts above are historical only. Tauri documents `tauri.conf.json > version` as the recommended app-version source ([Tauri v2 distribution docs](https://v2.tauri.app/distribute/)).
 5. **Signing and authority:** Code signing is not configured. Do not publish unsigned artifacts as a signed release. Keep PR #10 draft; merging, tagging and publishing require explicit authorization.
 
 No release is recommended until these gates have evidence and the exact final artifacts are rebuilt and verified.
