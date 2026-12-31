@@ -1,15 +1,16 @@
 {
   "schema_version": 1,
-  "assessment_date": "2026-12-31",
+  "assessment_date": "2027-01-01",
   "project": "Mellumi",
   "verdict": "NOT_PUBLISH_READY",
   "source": {
     "repository": "https://github.com/mshojaei77/mellumi",
-    "branch": "feat/reactor-desktop-m1",
-    "head_revision": "aa9f703201a74b032baa2f6d446fcd4360a0a73e",
+    "branch": "main",
+    "head_revision": "c5a6300bb1e2a79f49d3540edc3a4d3a4ac25c46",
     "candidate_version": "2.0.0",
     "pull_request": 10,
-    "pull_request_state": "open_draft_unmerged",
+    "pull_request_state": "merged_without_release",
+    "merge_commit_revision": "c5a6300bb1e2a79f49d3540edc3a4d3a4ac25c46",
     "merge_revision_at_artifact_verification": "591521c6fef28687becfb8859bf789f3707e6554"
   },
   "environment": {
@@ -26,6 +27,23 @@
         "desktop_package_and_smoke": "windows-latest"
       },
       "conclusion": "success"
+    },
+    "latest_pr_ci": {
+      "run_id": 53047658051,
+      "run_url": "https://github.com/mshojaei77/mellumi/actions/runs/53047658051",
+      "head_revision": "6b3a589d665a535115e305bee864841192f715e7",
+      "conclusion": "success",
+      "required_jobs_passed": 5,
+      "gitguardian": "passed"
+    },
+    "post_merge_main_ci": {
+      "run_id": 53049184632,
+      "run_url": "https://github.com/mshojaei77/mellumi/actions/runs/53049184632",
+      "head_revision": "c5a6300bb1e2a79f49d3540edc3a4d3a4ac25c46",
+      "conclusion": "success",
+      "workflow_jobs_passed": 5,
+      "gitguardian": "not_run",
+      "non_failing_warning": "GitHub warned that actions/checkout@v4 and astral-sh/setup-uv@v5 target deprecated Node.js 20."
     }
   },
   "offline_validation": {
