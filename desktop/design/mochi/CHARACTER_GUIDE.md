@@ -1,61 +1,92 @@
 # Mochi character direction
 
-## Purpose
+## Approval boundary
 
-Mochi is ReActor’s small, observant companion in the chat—not a status badge,
-product logo, or miniature assistant dashboard. Mochi should feel capable and
-calm, with warmth coming from attention rather than constant motion.
+Softfold's broad, tucked-cushion silhouette and overlapping corner were selected
+as the character direction on 2026-12-30. The user approved the Velvet finish
+for production on 2026-12-30. Plush and Minimal remain comparison studies, not
+production variants.
 
-These are original directions. The rejected bundled mascot and the supplied
-chat screenshot are not character-design references.
+The original Softfold concept is
+[`concepts/softfold.svg`](concepts/softfold.svg). The earlier
+[`comparison-sheet.png`](comparison-sheet.png) records the concept gate, not
+the production-art finish. The user also supplied a glossy lavender character
+image in the refinement request (chat attachment; no repository path). It is a
+material and lighting reference only; do not copy its silhouette or face.
 
-## Character rules
+## Character
 
-- Give each design a silhouette and construction that remain recognizable at
-  32 px. Facial marks must stay clear; fine decoration is expendable.
-- Keep the expression composed and attentive. Avoid babyish proportions,
-  frantic energy, and expression changes that overstate what the runtime knows.
-- Use a small, shared mineral palette: aubergine ink `#302A37`, rice `#F3EEE6`,
-  iris `#806D97`, persimmon `#D78867`, lichen `#7E9B8B`, and toasted rice
-  `#D8C8B2`.
-- Prefer a few named SVG layers and thick, clean contours over texture, tiny
-  marks, effects, or decorative props. The artwork contains no text.
-- Do not add cat ears, a laptop, generic AI circuitry, or sparkle clutter.
-  Changing the color or costume of one base silhouette does not make a new
-  character.
+Mochi is a capable, soft-spoken personal companion. Keep the wide folded-cushion
+body, tucked overlapping corner, recognizable face placement, and grounded
+baseline. Refine the same character rather than making a new mascot.
 
-## Concepts for review
+- Use dimensional lavender and cream materials, soft vector shading, gentle
+  specular highlights, and ambient occlusion where the corner overlaps.
+- Keep contours refined and outlines light. Avoid a thick, uniform cartoon
+  stroke, flat rice-colored body, generic purple blob, circuitry, or sparkle
+  clutter.
+- Keep the eye pair, small independently controlled mouth, subtle blush, tiny
+  flexible arms, and small feet. Simplify detail that does not survive 32 px.
+- No added costume or ornament is needed. A miniature laptop is a required
+  working prop, not a permanent accessory; a small open book is the reading
+  prop.
 
-- **Softfold** is a low, tucked cushion made from one broad form and an
-  overlapping folded corner. Its face sits within the fold rather than on a
-  round “head.”
-- **Bellflower** is a tall, fluted hanging form with a loop and a quiet,
-  recessed face. Its outline is architectural, not animal-like.
-- **Kitefold** is a diagonal paper form made from three visible planes and a
-  short folded tail. Its silhouette is angular and directional.
+## Material studies
 
-The comparison sheet shows each concept at 240, 112, 64, and 32 px against
-light, warm-neutral, and dark backgrounds. No concept is selected yet.
+All three variants use the same production SVG geometry and proportions:
 
-## Motion and runtime principles
+- **Softfold Velvet** — dimensional lavender with a soft luminous highlight.
+- **Softfold Plush** — cream cushion, lavender folded corner, and richer warm
+  contact shading.
+- **Softfold Minimal** — restrained lavender shading, simplified highlight,
+  and clear facial recognition at small sizes.
 
-After a direction is approved, animate the existing character rather than
-swapping costumes for each state. Keep motion tied to a real state: a brief
-acknowledgment, a focused lean while working, a readable pause while waiting,
-or a small completion gesture. Idle is mostly still; never use continuous
-bobbing to imply activity.
+Velvet is the approved production variant. The studio may still switch variants
+to compare Plush and Minimal, but those alternatives are not used in the app.
 
-Runtime state must come from existing ReActor presence and event data. Mochi
-must not imply that a request, tool call, source read, or task is active unless
-the application has evidence for it. Never use color alone to communicate an
-important state.
+## Runtime and motion
 
-Use SVG groups and transform/opacity animation where possible. Respect
-`prefers-reduced-motion`, stop transient effects when their owner unmounts, and
-avoid timers or animation work for hidden surfaces. Any motion must preserve a
-static, legible pose.
+Use the existing public `Mascot` component and `AvatarState` values. Do not
+create a second state controller or infer activity. Laptop visibility and
+typing are bound to actual `working`; book visibility and page movement are
+bound to actual `reading`.
 
-## Approval gate
+- **Idle:** gentle breathing and occasional blink.
+- **Acknowledged:** one brief attentive nod.
+- **Thinking:** slight tilt and restrained gaze movement.
+- **Working:** focused lean, lowered gaze, extended arms, alternating key taps,
+  and occasional blink.
+- **Reading:** focused gaze, arms around the open book, and a subtle page
+  interaction.
+- **Waiting:** patient, attentive posture.
+- **Success:** one restrained celebratory gesture.
+- **Error:** a gentle concerned expression.
+- **Offline:** calm, static resting pose.
 
-The concepts are proposals, not a finalized mascot. Get human visual approval
-before choosing one, refining its production rig, or integrating it into chat.
+Keep scale, lighting, identity, and baseline consistent. Props appear only in
+their evidenced states. No progress cues, frantic motion, or decorative status
+symbols. Respect both the system reduced-motion preference and static/decorative
+instances; hidden props must not run animation.
+
+## Review studio and evidence
+
+[`../../mochi-studio.html`](../../mochi-studio.html) is a local Vite-only review
+surface using the production `Mascot` component. It makes no provider calls.
+The refinement view compares each material at 240, 112, 64, and 32 px against
+light, neutral, and dark surfaces. Comparison and expression sheets use static
+decorative instances so the poses remain stable; live preview and the motion
+view retain runtime animation. The expression view presents all runtime states;
+the motion view supports replay, slow motion, and the idle → thinking → working
+→ success → idle sequence.
+
+Generated visual evidence belongs beside this guide:
+
+- `refinement-comparison.png` — material, surface, and scale sheet.
+- `expression-sheet.png` — production poses and state-specific props.
+- `studio-preview.png` — live workbench.
+- `motion/` — sequential captures of idle, acknowledgment, working, reading,
+  success, and the complete state transition.
+
+These are renderer previews, not native WebView2 validation. Final artwork
+approval was recorded above; the local renderer previews are not native WebView2
+validation.

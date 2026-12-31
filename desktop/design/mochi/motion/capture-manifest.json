@@ -1,0 +1,526 @@
+{
+  "renderer": "local Chrome",
+  "component": "desktop/src/components/Mascot.tsx",
+  "variant": "velvet",
+  "reducedMotion": false,
+  "capturedFrames": 69,
+  "groups": [
+    {
+      "id": "idle",
+      "title": "Idle breathing and blink"
+    },
+    {
+      "id": "acknowledgment",
+      "title": "Acknowledgment nod"
+    },
+    {
+      "id": "working",
+      "title": "Focused laptop typing"
+    },
+    {
+      "id": "reading",
+      "title": "Reading and page movement"
+    },
+    {
+      "id": "success",
+      "title": "Success gesture"
+    },
+    {
+      "id": "transition",
+      "title": "Idle → thinking → working → success → idle"
+    }
+  ],
+  "stateTransitions": [
+    "idle",
+    "thinking",
+    "working",
+    "success",
+    "idle"
+  ],
+  "captures": [
+    {
+      "group": "idle",
+      "frame": 1,
+      "elapsedMs": 81,
+      "file": "idle-01.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 2,
+      "elapsedMs": 517,
+      "file": "idle-02.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 3,
+      "elapsedMs": 975,
+      "file": "idle-03.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 4,
+      "elapsedMs": 1437,
+      "file": "idle-04.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 5,
+      "elapsedMs": 1902,
+      "file": "idle-05.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 6,
+      "elapsedMs": 2368,
+      "file": "idle-06.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 7,
+      "elapsedMs": 2805,
+      "file": "idle-07.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 8,
+      "elapsedMs": 3250,
+      "file": "idle-08.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 9,
+      "elapsedMs": 3722,
+      "file": "idle-09.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 10,
+      "elapsedMs": 4174,
+      "file": "idle-10.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 11,
+      "elapsedMs": 4634,
+      "file": "idle-11.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 12,
+      "elapsedMs": 5101,
+      "file": "idle-12.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 13,
+      "elapsedMs": 5554,
+      "file": "idle-13.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 14,
+      "elapsedMs": 6000,
+      "file": "idle-14.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 15,
+      "elapsedMs": 6445,
+      "file": "idle-15.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 16,
+      "elapsedMs": 6883,
+      "file": "idle-16.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle",
+      "frame": 17,
+      "elapsedMs": 1013,
+      "file": "idle-blink.png",
+      "state": "idle",
+      "event": "both eyes closed for blink"
+    },
+    {
+      "group": "acknowledgment",
+      "frame": 1,
+      "elapsedMs": 88,
+      "file": "acknowledgment-01.png",
+      "state": "acknowledged"
+    },
+    {
+      "group": "acknowledgment",
+      "frame": 2,
+      "elapsedMs": 290,
+      "file": "acknowledgment-02.png",
+      "state": "acknowledged"
+    },
+    {
+      "group": "acknowledgment",
+      "frame": 3,
+      "elapsedMs": 487,
+      "file": "acknowledgment-03.png",
+      "state": "acknowledged"
+    },
+    {
+      "group": "acknowledgment",
+      "frame": 4,
+      "elapsedMs": 694,
+      "file": "acknowledgment-04.png",
+      "state": "acknowledged"
+    },
+    {
+      "group": "acknowledgment",
+      "frame": 5,
+      "elapsedMs": 895,
+      "file": "acknowledgment-05.png",
+      "state": "acknowledged"
+    },
+    {
+      "group": "acknowledgment",
+      "frame": 6,
+      "elapsedMs": 1072,
+      "file": "acknowledgment-06.png",
+      "state": "acknowledged"
+    },
+    {
+      "group": "acknowledgment",
+      "frame": 7,
+      "elapsedMs": 1263,
+      "file": "acknowledgment-07.png",
+      "state": "acknowledged"
+    },
+    {
+      "group": "acknowledgment",
+      "frame": 8,
+      "elapsedMs": 1444,
+      "file": "acknowledgment-08.png",
+      "state": "acknowledged"
+    },
+    {
+      "group": "working",
+      "frame": 1,
+      "elapsedMs": 72,
+      "file": "working-01.png",
+      "state": "working"
+    },
+    {
+      "group": "working",
+      "frame": 2,
+      "elapsedMs": 264,
+      "file": "working-02.png",
+      "state": "working"
+    },
+    {
+      "group": "working",
+      "frame": 3,
+      "elapsedMs": 484,
+      "file": "working-03.png",
+      "state": "working"
+    },
+    {
+      "group": "working",
+      "frame": 4,
+      "elapsedMs": 707,
+      "file": "working-04.png",
+      "state": "working"
+    },
+    {
+      "group": "working",
+      "frame": 5,
+      "elapsedMs": 912,
+      "file": "working-05.png",
+      "state": "working"
+    },
+    {
+      "group": "working",
+      "frame": 6,
+      "elapsedMs": 1113,
+      "file": "working-06.png",
+      "state": "working"
+    },
+    {
+      "group": "working",
+      "frame": 7,
+      "elapsedMs": 1342,
+      "file": "working-07.png",
+      "state": "working"
+    },
+    {
+      "group": "working",
+      "frame": 8,
+      "elapsedMs": 1584,
+      "file": "working-08.png",
+      "state": "working"
+    },
+    {
+      "group": "working",
+      "frame": 9,
+      "elapsedMs": 1817,
+      "file": "working-09.png",
+      "state": "working"
+    },
+    {
+      "group": "reading",
+      "frame": 1,
+      "elapsedMs": 95,
+      "file": "reading-01.png",
+      "state": "reading"
+    },
+    {
+      "group": "reading",
+      "frame": 2,
+      "elapsedMs": 530,
+      "file": "reading-02.png",
+      "state": "reading"
+    },
+    {
+      "group": "reading",
+      "frame": 3,
+      "elapsedMs": 978,
+      "file": "reading-03.png",
+      "state": "reading"
+    },
+    {
+      "group": "reading",
+      "frame": 4,
+      "elapsedMs": 1420,
+      "file": "reading-04.png",
+      "state": "reading"
+    },
+    {
+      "group": "reading",
+      "frame": 5,
+      "elapsedMs": 1878,
+      "file": "reading-05.png",
+      "state": "reading"
+    },
+    {
+      "group": "reading",
+      "frame": 6,
+      "elapsedMs": 2311,
+      "file": "reading-06.png",
+      "state": "reading"
+    },
+    {
+      "group": "reading",
+      "frame": 7,
+      "elapsedMs": 2754,
+      "file": "reading-07.png",
+      "state": "reading"
+    },
+    {
+      "group": "reading",
+      "frame": 8,
+      "elapsedMs": 3185,
+      "file": "reading-08.png",
+      "state": "reading"
+    },
+    {
+      "group": "reading",
+      "frame": 9,
+      "elapsedMs": 3645,
+      "file": "reading-09.png",
+      "state": "reading"
+    },
+    {
+      "group": "success",
+      "frame": 1,
+      "elapsedMs": 104,
+      "file": "success-01.png",
+      "state": "success"
+    },
+    {
+      "group": "success",
+      "frame": 2,
+      "elapsedMs": 324,
+      "file": "success-02.png",
+      "state": "success"
+    },
+    {
+      "group": "success",
+      "frame": 3,
+      "elapsedMs": 551,
+      "file": "success-03.png",
+      "state": "success"
+    },
+    {
+      "group": "success",
+      "frame": 4,
+      "elapsedMs": 744,
+      "file": "success-04.png",
+      "state": "success"
+    },
+    {
+      "group": "success",
+      "frame": 5,
+      "elapsedMs": 948,
+      "file": "success-05.png",
+      "state": "success"
+    },
+    {
+      "group": "success",
+      "frame": 6,
+      "elapsedMs": 1177,
+      "file": "success-06.png",
+      "state": "success"
+    },
+    {
+      "group": "success",
+      "frame": 7,
+      "elapsedMs": 1385,
+      "file": "success-07.png",
+      "state": "success"
+    },
+    {
+      "group": "success",
+      "frame": 8,
+      "elapsedMs": 1567,
+      "file": "success-08.png",
+      "state": "success"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 1,
+      "elapsedMs": 66,
+      "file": "transition-01.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 2,
+      "elapsedMs": 316,
+      "file": "transition-02.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 3,
+      "elapsedMs": 579,
+      "file": "transition-03.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 4,
+      "elapsedMs": 843,
+      "file": "transition-04.png",
+      "state": "thinking"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 5,
+      "elapsedMs": 1093,
+      "file": "transition-05.png",
+      "state": "thinking"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 6,
+      "elapsedMs": 1341,
+      "file": "transition-06.png",
+      "state": "thinking"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 7,
+      "elapsedMs": 1598,
+      "file": "transition-07.png",
+      "state": "working"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 8,
+      "elapsedMs": 1847,
+      "file": "transition-08.png",
+      "state": "working"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 9,
+      "elapsedMs": 2094,
+      "file": "transition-09.png",
+      "state": "working"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 10,
+      "elapsedMs": 2348,
+      "file": "transition-10.png",
+      "state": "success"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 11,
+      "elapsedMs": 2591,
+      "file": "transition-11.png",
+      "state": "success"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 12,
+      "elapsedMs": 2833,
+      "file": "transition-12.png",
+      "state": "success"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 13,
+      "elapsedMs": 3077,
+      "file": "transition-13.png",
+      "state": "success"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 14,
+      "elapsedMs": 3326,
+      "file": "transition-14.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 15,
+      "elapsedMs": 3577,
+      "file": "transition-15.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 16,
+      "elapsedMs": 3832,
+      "file": "transition-16.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 17,
+      "elapsedMs": 4091,
+      "file": "transition-17.png",
+      "state": "idle"
+    },
+    {
+      "group": "idle-thinking-working-success-idle",
+      "frame": 18,
+      "elapsedMs": 4333,
+      "file": "transition-18.png",
+      "state": "idle"
+    }
+  ]
+}
