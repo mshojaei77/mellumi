@@ -111,8 +111,8 @@ The public repository is now mellumi. A documentation-only refresh against main 
 
 ## Main sync — 2027-01-01
 
-- Integrated `origin/main` at `9241f3c` into the release-candidate branch. Resolved documentation overlaps in `AGENTS.md`, `CHANGELOG.md` and `README.md`; retained the approved tagline, compatibility contracts, MIT/sponsorship content and the newer public roadmap, contribution, security and evaluation documents.
-- `git diff --check` and the README's local-link check passed. The sync changes documentation only; CI for the integrated revision is pending. No provider request, artifact publication, release tag or public release was made. The user authorized merging without a release; remaining acceptance blockers are unchanged.
+- Integrated `origin/main` at `9241f3c` into the release-candidate branch as `1102300`. Resolved documentation overlaps in `AGENTS.md`, `CHANGELOG.md` and `README.md`; retained the approved tagline, compatibility contracts, MIT/sponsorship content and the newer public roadmap, contribution, security and evaluation documents.
+- `git diff --cached --check` and the relative-link check across 12 changed Markdown files (**72 links**) passed. CI run [`53046074866`](https://github.com/mshojaei77/mellumi/actions/runs/53046074866) passed all five jobs plus GitGuardian at `1102300`, including the Python 3.11/3.12/3.13 matrix, Docker build, and Windows package/backend smoke. The CI run does not establish native UI acceptance or any S01–S12 scenario; its artifact hashes were not independently downloaded and reverified. No provider request, artifact publication, release tag or public release was made. The user authorized merging without a release; remaining acceptance blockers are unchanged.
 
 ## Phase 0 — Establish the real state
 
