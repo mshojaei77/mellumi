@@ -1,8 +1,12 @@
 # Architecture
 
-ReActMCP v2 separates infrastructure concerns from the agent loop. One
+Mellumi uses the ReActMCP v2 engine, which separates infrastructure concerns from the agent loop. The engine is shared by the CLI and the desktop sidecar. One
 `AgentRuntime.run()` call owns the complete lifecycle, and every boundary has a
 typed contract.
+
+## Desktop and personal services
+
+The Windows-first Tauri/Rust host supervises the Python JSON-RPC sidecar in `src/reactmcp/desktop/`. The SolidJS UI uses typed host commands and runtime events. The initial chat workspace supports saved history, completed turns, readiness and cancellation; full native acceptance remains unverified. Personal services in `src/reactmcp/personal/` use SQLite for chat, memory, task and integration records. The engine itself remains independent of that persistence. See [desktop guide](../desktop/README.md), [personal storage](personal-storage.md), and [engineering contracts](engineering/PLAN.md).
 
 ## Layered view
 
@@ -108,7 +112,7 @@ permission denial or a budget limit.
 
 - Configuration: YAML/JSON files loaded with PyYAML and validated with Pydantic.
 - Traces and decision telemetry: append-only JSONL (`schema_version: "1.0"`).
-- No SQLite, PostgreSQL, Redis, vector database or web framework is used.
+- The core agent runtime does not require a database or web framework. Personal services use local SQLite (including FTS5); the desktop host uses the Python sidecar. No external database service is required for the existing local architecture.
 - Base install avoids LangChain; optional `agent` extra supplies the runtime.
 
 ## Module map

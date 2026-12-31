@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to ReActMCP (the engine beneath ReActor) are documented
-here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+here. Mellumi is the current product name; ReActor refers to historical checkpoints and technical identifiers. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses semantic versioning.
 
 ## [2.0.0] - Unreleased
@@ -13,6 +13,8 @@ compatible `reactmcp migrate-config`). ReActor is the consumer personal-assistan
 product built on this engine; `reactmcp` remains the library/CLI identity.
 
 ### Added
+
+- Mellumi public roadmap, developer and evaluation documentation, security reporting and contribution guide.
 
 - Packaged `reactmcp` library and CLI (`reactmcp run`, `reactmcp tools`,
   `reactmcp doctor`, `reactmcp migrate-config`) built with Pydantic v2, the
@@ -47,6 +49,8 @@ product built on this engine; `reactmcp` remains the library/CLI identity.
   Actions CI, mypy strict configuration, Docker image and documentation.
 
 ### Changed
+
+- Public README adopts the Mellumi identity and current main checkout; distinguishes the implemented desktop chat slice and historical packaging checks from release acceptance. Runtime identifiers remain unchanged.
 
 - `load_dotenv(override=False)` everywhere so existing environment variables are
   never overwritten by `.env`.

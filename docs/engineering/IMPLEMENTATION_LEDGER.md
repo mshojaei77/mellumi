@@ -1,10 +1,14 @@
-# ReActor implementation ledger
+# Mellumi implementation ledger
 
 **Snapshot** 2026-12-26 · `feat/reactor-desktop-m1` · M2/M3 chat UI revision `218e591`, following packaging checkpoint `6a48344`.
 
 Follow [AGENTS.md](../../AGENTS.md) for execution and [PLAN.md](PLAN.md) for scope, contracts and [release gates](PLAN.md#release-gates). This is the single progress record. Update affected rows after each coherent change with revision, checks, evidence level, remaining work and dependencies. Keep secrets and private payloads out of evidence.
 
 **Release state** — No complete desktop scenario or publish-ready release is verified. The local Windows x64 NSIS installer and portable ZIP pass bundled-backend smoke checks. The first chat UI slice now consumes the existing RPC/event contract, but native UI-to-backend interaction remains unverified; no S01–S12 scenario is complete.
+
+## Documentation update — Mellumi public identity
+
+The public repository is now mellumi. A documentation-only refresh against main revision `9623d87` retains the historical engineering checkpoints below, adds a public roadmap and clarifies the initial desktop implementation, old runtime identifiers and release limits. The existing MIT license is preserved. No new runtime tests, live calls, native UI or installer acceptance were performed. Historical branch-specific blockers and results below are evidence from their original sessions, not current re-verification. Follow the current branch and actual evidence for subsequent work.
 
 ## Phase 0 — Establish the real state
 

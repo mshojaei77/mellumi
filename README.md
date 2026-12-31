@@ -1,103 +1,58 @@
 <div align="center">
-  <h1>ReActor</h1>
-  <p><strong>Think. Act. Done.</strong></p>
-  <p>A local-first, open-source personal AI assistant.<br />
-  Less chatting. More doing.</p>
+  <h1>Mellumi</h1>
+  <p><strong>A little companion for getting things done.</strong></p>
+  <p>Open-source personal AI · Your models · Your tools · Your workspace</p>
   <p>
-    <a href="https://github.com/mshojaei77/ReActMCP/stargazers"><img src="https://img.shields.io/github/stars/mshojaei77/ReActMCP?style=flat-square&amp;color=2563eb" alt="GitHub stars" /></a>
-    <a href="https://github.com/mshojaei77/ReActMCP/forks"><img src="https://img.shields.io/github/forks/mshojaei77/ReActMCP?style=flat-square&amp;color=2563eb" alt="GitHub forks" /></a>
+    <a href="https://github.com/mshojaei77/mellumi/stargazers"><img src="https://img.shields.io/github/stars/mshojaei77/mellumi?style=flat-square" alt="GitHub stars" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-15803d?style=flat-square" alt="MIT license" /></a>
-    <img src="https://img.shields.io/badge/Python-3.11%2B-475569?style=flat-square" alt="Python 3.11 and newer" />
+    <a href="https://github.com/mshojaei77/mellumi/actions/workflows/ci.yml"><img src="https://github.com/mshojaei77/mellumi/actions/workflows/ci.yml/badge.svg" alt="CI workflow status" /></a>
+    <img src="https://img.shields.io/badge/status-in%20development-orange?style=flat-square" alt="In development" />
   </p>
-  <p>
-    <a href="#quick-start"><strong>Quick start</strong></a> ·
-    <a href="#what-works-today"><strong>Capabilities</strong></a> ·
-    <a href="#contribute"><strong>Contribute</strong></a> ·
-    <a href="#for-investors"><strong>Investors</strong></a> ·
-    <a href="#api-credit-sponsors--technology-partners"><strong>Partner with us</strong></a> ·
-    <a href="#roadmap"><strong>Roadmap</strong></a>
-  </p>
+  <p><a href="#quick-start">Quick start</a> · <a href="#desktop-development">Desktop</a> · <a href="ROADMAP.md">Roadmap</a> · <a href="CONTRIBUTING.md">Contribute</a> · <a href="#partners-and-sponsors">Partner with us</a></p>
 </div>
 
-> **Seeking API Credit Sponsors & Technology Partners**
->
-> Help build and evaluate an open personal AI assistant with **LLM credits, search and extraction APIs, compute access or developer support**. Small grants and recurring partnerships are both welcome.
->
-> [Discuss a sponsorship or integration](https://github.com/mshojaei77/ReActMCP/issues/new?title=API%20credits%20or%20technology%20partnership) · [See the partnership opportunities](#api-credit-sponsors--technology-partners)
+Mellumi is a local-first personal AI companion built to help people turn questions and goals into useful work they can inspect, review and keep. It brings configurable language models, MCP tools, research, personal context and scheduled work into one open workspace.
 
-ReActor is designed to help people turn a request into work they can review. Its Python engine, **ReActMCP**, connects a ReAct agent to models and tools through the [Model Context Protocol](https://modelcontextprotocol.io/). The CLI and Python services are available on the [ReActor v2 development branch](https://github.com/mshojaei77/ReActMCP/tree/feat/reactor-desktop-m1). A Windows-first consumer desktop app is planned. No packaged installer is published here.
+The project pairs a Windows-first desktop interface with the existing **ReActMCP** Python agent engine. Run compatible models locally or connect a hosted provider of your choice. Keep control of tools, permissions and spending rather than giving an assistant unrestricted access to your computer.
 
-<img width="1280" height="720" alt="high-fidelity-desktop-ui-mockup-1" src="https://github.com/user-attachments/assets/ecc07a06-7ab5-490e-8775-69654b59727a" />
-<img width="1280" height="720" alt="high-fidelity-desktop-ui-mockup-2" src="https://github.com/user-attachments/assets/05f5271c-5054-4138-8200-7a1fb31b323c" />
-<img width="1280" height="720" alt="high-fidelity-desktop-ui-mockup-3" src="https://github.com/user-attachments/assets/fb5bac9b-26bf-4845-aac0-cc50a097cc3a" />
-<img width="1280" height="720" alt="high-fidelity-desktop-ui-mockup-4" src="https://github.com/user-attachments/assets/fb53e1fa-d0d7-4116-aba0-ab86bed2e733" />
-<img width="1280" height="720" alt="high-fidelity-desktop-ui-mockup-5" src="https://github.com/user-attachments/assets/4f7759d9-36c0-4275-960f-805599f82cc2" />
-<img width="1280" height="720" alt="high-fidelity-desktop-ui-mockup-6" src="https://github.com/user-attachments/assets/56f45c5d-a7d9-47cf-9bd8-c72a73419d1d" />
-## Why ReActor?
+> **Development preview:** The Python engine, personal services and initial native chat workspace are in this repository. A complete consumer desktop workflow is not yet verified. No downloadable public installer is published as of this documentation revision. The application and its package identifiers still contain historical ReActor names; a tested migration is planned.
 
-A useful personal assistant should give people a choice of model, a clear view of its actions and a place to keep their context. Subscription costs, provider lock-in and fragmented tools can make that difficult. Running every component in the cloud can also add infrastructure and privacy concerns.
+## Why Mellumi?
 
-ReActor aims to offer an open-source alternative to assistants such as Muse, Grok Bot, Dots and Claude Duet. Its approach combines local storage, configurable inference and MCP tools with permissions and cost visibility. Hosted models and connected services receive data when you choose to use them.
-
-The goal is a lightweight experience for everyday research and knowledge work. Local inference can reduce dependence on paid APIs when suitable hardware and models are available. Actual speed and cost depend on the model, tools and workload.
+- **Your choice of model.** Configure local or hosted OpenAI-compatible inference, including Ollama, vLLM and OpenRouter.
+- **Useful actions, not just chat.** Discover and call MCP tools with deterministic policy checks, approval gates, bounded execution and redacted traces.
+- **Context that stays with you.** Local conversation storage, searchable personal memory and persistent task services.
+- **An approachable workspace.** A native desktop experience that exposes real activity and errors rather than simulated progress.
+- **Transparent trade-offs.** Local-first does not mean every operation stays offline: selected hosted models and connected tools can receive data. Actual cost, latency and capability depend on configuration.
 
 ## What works today
 
-| Capability | Status | What you can do |
+| Capability | State | Scope |
 | --- | --- | --- |
-| ReAct execution | Available | Run goals through the CLI with a configured model and discovered tools. |
-| Local and hosted models | Available | Use OpenAI, OpenRouter, Ollama, vLLM or a custom OpenAI-compatible endpoint. Tool calling requires a capable model. |
-| Web research | Available | Connect Exa search and Firecrawl scraping, crawling and extraction with API credentials. |
-| Personal memory and chat | Python API | Store conversations and memories locally, retrieve relevant context and export or delete data. Chat returns completed turns. |
-| Persistent tasks | Python API | Schedule work, inspect state, request approval and cancel through the task engine. The engine must be running to execute tasks. |
-| Permissions and cost controls | Available | Apply tool policies and approval gates, track reported usage and inspect redacted traces. Unpriced usage remains unpriced. |
-| Integration catalog | Python API | Review setup and trust requirements and manage connection records. Some catalog entries still need configuration or OAuth registration. |
-| Desktop experience | Planned | A Windows-first app is planned around the existing engine. No packaged release is published here. |
-| Interactive spaces, voice and computer use | Planned | Explore richer interaction after the core desktop workflow is validated. |
+| Agent execution and MCP | Implemented | Python/CLI runtime; stdio and Streamable HTTP, schema validation, tool profiles and bounded calls |
+| Model configuration | Implemented | OpenAI-compatible model adapters and local model endpoints; live compatibility varies |
+| Research | Implemented adapters | Exa search and Firecrawl tools require authorized credentials; independent live evaluations remain necessary |
+| Personal context | Python services | SQLite conversations, FTS5 memory retrieval, export and deletion |
+| Scheduled work | Python services | Durable task states, leases, cancellation and safe recovery; engine must run for tasks to execute |
+| Integrations | Python registry | Catalog and connection records; not every listed service has a working connector |
+| Desktop chat | Initial implementation | Native host, sidecar protocol, history, completed turns, activity and cancellation; real native acceptance remains open |
+| Windows distribution | Build pipeline | NSIS and portable ZIP scripts; historical local backend/package smoke evidence, not a verified public release |
+| Streaming, setup UI, full task and memory workspaces | Planned / partial | Current desktop source exposes completed turns and readiness; provider setup is not available in the initial chat UI |
+| Voice, computer use, companion character | Future direction | Not shipped on this branch |
 
-The [implementation ledger](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/engineering/IMPLEMENTATION_LEDGER.md) records milestone evidence and open work. Its verified chat-service checkpoint reported **310 offline tests passing** and strict type checking clean across 43 source files. This is engineering evidence for that checkpoint. Live-provider and desktop acceptance remain separate work.
-
-## How it fits together
-
-```mermaid
-flowchart TD
-    Desktop["Desktop app · planned"]:::planned
-    CLI["CLI / Python API"]
-    Personal["Personal services<br/>chat, memory, tasks"]
-    Store[("Local SQLite")]
-    Engine["ReActMCP engine<br/>ReAct execution loop"]
-    Controls["Permissions, approvals<br/>and cost controls"]
-    Models["Local or hosted models"]
-    MCP["MCP tools<br/>search, extraction, other servers"]
-    Desktop -.-> Engine
-    Desktop -.-> Personal
-    CLI --> Engine
-    CLI --> Personal
-    Personal --> Store
-    Personal --> Engine
-    Engine --> Controls
-    Controls --> Models
-    Controls --> MCP
-    classDef planned stroke-dasharray: 5 5
-```
-
-The Python services share the engine and local store. MCP lets the engine discover and call configured tools. Policies govern tool access, while model and tool costs depend on available usage and pricing data.
-
-[Architecture](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/architecture.md) · [Chat sessions](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/assistant-sessions.md) · [Personal storage](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/personal-storage.md) · [Tasks](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/tasks.md) · [Integrations](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/integrations.md)
+See the [implementation ledger](docs/engineering/IMPLEMENTATION_LEDGER.md) for historical test evidence and remaining gates. No fresh runtime tests or new release claims are made by this documentation update.
 
 ## Quick start
 
-The current way to run ReActor is the CLI. You need Python 3.11 or newer, [uv](https://docs.astral.sh/uv/) and access to a compatible model. CI is configured for Python 3.11–3.13. The commands below use the ReActor development branch.
+Install Python 3.11+ and [uv](https://docs.astral.sh/uv/). Start with the CLI while the desktop product matures.
 
 ```bash
-git clone --branch feat/reactor-desktop-m1 https://github.com/mshojaei77/ReActMCP.git
-cd ReActMCP
-uv sync --extra agent
+git clone https://github.com/mshojaei77/mellumi.git
+cd mellumi
+uv sync --locked --extra agent
 ```
 
-### Choose a model
-
-For a hosted model, create `reactor.local.yaml` in the repository root.
+Create a local configuration file named `mellumi.local.yaml`:
 
 ```yaml
 version: 2
@@ -111,9 +66,9 @@ execution:
   max_usd: 0.25
 ```
 
-Set `OPENAI_API_KEY` in your environment or a local `.env` file. The repository ignores `.env`. Existing environment variables take precedence, and hosted usage can incur charges.
+Set `OPENAI_API_KEY` in your local environment or ignored `.env`. Use a model available to your account. The example uses a hosted service and may incur costs. Unpriced usage cannot be guaranteed to fit a monetary ceiling.
 
-For local inference, replace the `default` model settings with the following and start Ollama with a tool-capable model already installed.
+For local inference, replace the model definition with an installed, tool-capable Ollama model:
 
 ```yaml
   default:
@@ -121,103 +76,93 @@ For local inference, replace the `default` model settings with the following and
     model: qwen2.5:7b
 ```
 
-Use the name of a model available on your machine. ReActor does not download it for you. This example has no cloud fallback.
+Start Ollama yourself. The example does not configure a cloud fallback.
 
 ```bash
-uv run --extra agent reactor doctor --config reactor.local.yaml
-uv run --extra agent reactor run "Help me plan a focused workday" --config reactor.local.yaml
+uv run --extra agent reactor doctor --config mellumi.local.yaml
+uv run --extra agent reactor run "Help me plan a focused workday" --config mellumi.local.yaml
 ```
 
-### Try web research
+The existing `reactor` and `reactmcp` commands are intentionally preserved. Follow the [configuration guide](docs/configuration.md) before enabling tools. Do not commit credentials or personal configuration containing secrets. These commands are derived from the current source and previous setup documentation, not a freshly executed installation.
 
-The supplied `reactmcp.yaml` configures Exa and Firecrawl. Set `OPENAI_API_KEY`, `EXA_API_KEY` and `FIRECRAWL_API_KEY` in your environment or local `.env`, then run
+### Research with MCP
+
+The bundled `reactmcp.yaml` includes Exa and Firecrawl server definitions. Review the file, model configuration and permissions first; set the authorized provider key plus `EXA_API_KEY` and `FIRECRAWL_API_KEY` locally.
 
 ```bash
-uv sync --extra agent --extra exa --extra firecrawl
+uv sync --locked --extra agent --extra exa --extra firecrawl
 uv run --extra agent --extra exa --extra firecrawl reactor tools --config reactmcp.yaml --profile research
-uv run --extra agent --extra exa --extra firecrawl reactor run "Find recent developments in MCP and summarize the sources" --config reactmcp.yaml --profile research --interactive
+uv run --extra agent --extra exa --extra firecrawl reactor run "Research the Model Context Protocol and cite primary sources" --config reactmcp.yaml --profile research --interactive
 ```
 
-The example uses external APIs and can incur charges. Use `reactor run --help` for budget and output options. The `reactmcp` command remains available for compatibility.
+Live tools may incur charges and transmit inputs to external services. Use public test inputs and verify source claims yourself.
 
-[Configuration guide](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/configuration.md) · [MCP server guide](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/mcp_servers.md) · [Migration from v1](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/migration.md)
+## Desktop development
+
+Mellumi's native application uses Tauri 2, Rust, SolidJS and TypeScript with a supervised Python sidecar. Windows x64 is the initial target.
+
+See the [desktop development guide](desktop/README.md) for toolchain, development launch, packaging and limitations. The [Releases page](https://github.com/mshojaei77/mellumi/releases) is the intended public distribution channel once release gates pass.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  UI["SolidJS desktop workspace"] --> Host["Tauri / Rust host"]
+  Host --> RPC["Private JSON-RPC sidecar"]
+  RPC --> Personal["Chat, memory and task services"]
+  Personal --> Store[("Local SQLite")]
+  CLI["CLI / Python API"] --> Engine["ReActMCP runtime"]
+  Personal --> Engine
+  Engine --> Policy["Permissions, approvals, budget"]
+  Policy --> Model["Configured local or hosted models"]
+  Policy --> Tools["MCP tool servers"]
+  Engine --> Trace["Redacted execution traces"]
+```
+
+| Path | Responsibility |
+| --- | --- |
+| `desktop/` | Native UI, host and packaging configuration |
+| `src/reactmcp/desktop/` | Sidecar protocol, dispatcher and backend workspace |
+| `src/reactmcp/personal/` | Conversations, memory, tasks and integration registry |
+| `src/reactmcp/agents/`, `core/`, `mcp/` | Shared agent execution, permissions, budgets and tool connections |
+| `src/reactmcp/providers/`, `decisions/`, `observability/` | Model adapters, restrictive/advisory decisions and tracing |
+| `servers/` | Standalone MCP tool servers |
+| `scripts/`, `tests/` | Build, smoke checks and regression tests |
+
+[Architecture](docs/architecture.md) · [Chat sessions](docs/assistant-sessions.md) · [Memory](docs/personal-storage.md) · [Tasks](docs/tasks.md) · [Integrations](docs/integrations.md) · [MCP configuration](docs/mcp_servers.md)
 
 ## Roadmap
 
-The [implementation ledger](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/engineering/IMPLEMENTATION_LEDGER.md) tracks the work and its verification. No release dates are set here.
+The next release goal is a complete Windows workflow: configure a model, chat, research, inspect tool activity, approve and save a document, schedule a follow-up, and recover the same state after restart.
 
-- **Engine foundation** — Harden tool permissions, cost accounting and safe retries while preserving the CLI and MCP interfaces.
-- **Personal context** — Build on durable conversations, memory and task state so the assistant can retain context between sessions.
-- **Desktop experience** — Deliver a Windows-first installer, model onboarding, conversation history and visible task activity. Validate the full workflow with real providers.
-- **Connected work** — Expand the integration catalog into usable, permission-aware connections and scheduled work.
-- **Richer interaction** — Explore interactive spaces, voice, multimodal input and browser or computer interaction after the core experience is validated.
+Read [ROADMAP.md](ROADMAP.md) for public milestones, [PLAN.md](docs/engineering/PLAN.md) for the detailed M1–M12 contracts, and the [implementation ledger](docs/engineering/IMPLEMENTATION_LEDGER.md) for evidence. The [historical design references](docs/design-reference.md) are concepts, not screenshots of shipped features.
 
-## Contribute
+## Contributing
 
-Engineers, designers, technical writers and people testing the setup are welcome. Good entry points include
-
-- **Desktop and UX** — Onboarding, conversation views and accessible controls.
-- **Agents and inference** — ReAct orchestration, provider compatibility, latency and cost measurement.
-- **MCP integrations** — Search, extraction and other tools with clear permissions and reliable error handling.
-- **Memory and tasks** — Retrieval quality, scheduling and safe recovery.
-- **Security and evaluation** — Privacy boundaries, regression tests and reproducible benchmarks.
-- **Documentation** — Setup guides, examples and localization.
-
-Start with [open issues](https://github.com/mshojaei77/ReActMCP/issues), [development instructions](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/development.md) or the [implementation ledger](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/engineering/IMPLEMENTATION_LEDGER.md). Discuss a larger change in an issue before opening a focused pull request.
+Contributions to desktop UX, model compatibility, MCP integrations, memory, scheduling, security, accessibility and reproducible evaluation are welcome.
 
 ```bash
-uv sync --all-extras
+uv sync --locked --all-extras
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy
 uv run pytest -m "not network"
 ```
 
-## For investors
+Start with [CONTRIBUTING.md](CONTRIBUTING.md), [development guide](docs/development.md), and [open issues](https://github.com/mshojaei77/mellumi/issues). Read [AGENTS.md](AGENTS.md) when using an engineering agent.
 
-Consumer AI has room for assistants that can complete useful work across tools while keeping people in control. ReActor's thesis is that a local-first personal assistant with provider choice and open integrations can make that experience more accessible.
+## Partners and sponsors
 
-Local storage and optional local inference can reduce the infrastructure ReActor itself needs to operate. Hosted inference and tool APIs still carry usage costs. MCP creates a path to a broader ecosystem of capabilities without requiring a bespoke integration for every service.
+Mellumi welcomes API-credit sponsors, compute providers, open-source grants, technology partners and early-stage investment conversations. Support would fund bounded real-provider tests, model compatibility, source-grounded research evaluations, desktop acceptance and release security.
 
-The engineering foundation includes the agent runtime, personal storage, chat and task services, and an integration registry. The public repository's live stars and forks show interest in the project. Consumer adoption and commercial traction have yet to be demonstrated.
+Useful collaborations include inference, embeddings, search, extraction, MCP infrastructure, GPU access and developer tooling. Evaluation remains independent: sponsorship does not buy favorable results or exclusive placement. No provider is represented as an existing sponsor or partner without evidence.
 
-We welcome conversations about **early-stage funding and strategic collaboration** around desktop delivery, real-provider evaluations and reliability. [Contact the maintainer through GitHub](https://github.com/mshojaei77/ReActMCP/issues) to request a private discussion.
-
-## API credit sponsors & technology partners
-
-**Support the next generation of open, affordable personal AI assistants by sponsoring ReActor with API credits, compute resources or developer access.**
-
-We welcome small credit grants, recurring sponsorships, open-source grants and technical partnerships across
-
-- LLM inference APIs, GPU compute and model evaluation access.
-- Web search, crawling and extraction APIs.
-- Embeddings, reranking, voice and multimodal services.
-- MCP infrastructure, developer tools and technical support.
-
-### How credits would be used
-
-Credits would support real-provider integration tests, multi-model compatibility and tool-calling evaluations, search and extraction workloads, latency and cost measurement, desktop end-to-end testing, and reliability and security checks.
-
-### What partners can gain
-
-A scoped partnership can produce maintained integration examples, reproducible bug reports, structured-output and tool-calling compatibility feedback, and transparent latency, reliability and cost benchmarks. Partners can also discuss acknowledgment, joint technical content or a case study. The existing public repository offers a channel for reaching developers interested in MCP and agent tooling.
-
-Evaluation results remain independent. Sponsorship does not buy favorable results or exclusive placement.
-
-Potential partners include OpenRouter, OpenAI, Anthropic, Google, Groq, Cerebras, Together AI, Fireworks AI, DeepInfra, Atlas Cloud, Inference.net, Mistral AI, Hugging Face, Exa and Firecrawl. These are **prospective partners**. Their inclusion does not imply sponsorship or endorsement.
-
-[**Discuss API credits or a developer partnership**](https://github.com/mshojaei77/ReActMCP/issues/new?title=API%20credits%20or%20technology%20partnership)
-
-For a useful first conversation, share the service or endpoint, authentication approach, rate limits, available credits and any evaluation or attribution requirements. Please keep keys and private data out of public issues.
-
-## Contact and community
-
-- **Sponsorships and technology partnerships** — [Open a partnership inquiry](https://github.com/mshojaei77/ReActMCP/issues/new?title=API%20credits%20or%20technology%20partnership).
-- **Investment and private collaboration** — [Request a private contact channel](https://github.com/mshojaei77/ReActMCP/issues/new?title=Request%20for%20a%20private%20conversation).
-- **Contributions and feedback** — [Browse issues](https://github.com/mshojaei77/ReActMCP/issues) or [submit a pull request](https://github.com/mshojaei77/ReActMCP/pulls).
+[Discuss API credits or a technical partnership](https://github.com/mshojaei77/mellumi/issues/new?title=API%20credits%20or%20technology%20partnership) · [Request a private investment conversation](https://github.com/mshojaei77/mellumi/issues/new?title=Request%20for%20a%20private%20conversation)
 
 ## Security and license
 
-Review [security and cost controls](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/security.md) before connecting tools. Tool permissions do not sandbox a server, and untrusted output can contain prompt injection. Local storage is not encrypted by the application. Protect your device and exports accordingly.
+Read [SECURITY.md](SECURITY.md) and [security and cost controls](docs/security.md). Local storage is not encrypted by the application; protect your device and exports. MCP servers are not automatically sandboxed. Model suggestions and tool output do not grant authority.
 
-ReActor is available under the [MIT license](LICENSE).
+Mellumi is distributed under the [MIT License](LICENSE). Existing copyright and third-party notices remain applicable. Source documents and external services retain their own terms.
+
+Mellumi is the product name; ReActMCP remains the existing engine/package identity. Historical ReActor technical identifiers are retained for compatibility until migration is verified.
