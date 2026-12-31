@@ -63,9 +63,9 @@ def task_updated(task_id: str, task: dict[str, object]) -> Event:
     return event("task.updated", {"task_id": task_id, "task": task})
 
 
-def approval_required(request_id: str, operation: str) -> Event:
+def approval_required(request_id: str, details: dict[str, object]) -> Event:
     return event(
         "approval.required",
-        {"request_id": request_id, "operation": operation},
+        {**details, "request_id": request_id},
         correlation_id=request_id,
     )

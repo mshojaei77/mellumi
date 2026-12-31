@@ -1,4 +1,4 @@
-"""Application lifecycle and data ownership for the ReActor desktop backend."""
+"""Application lifecycle and data ownership for the Mellumi desktop backend."""
 
 from __future__ import annotations
 
@@ -49,13 +49,14 @@ class Workspace(Backend):
             return
         if self._shutdown_requested:
             raise RuntimeError("workspace is shutting down")
+        await super().start()
         self._started = True
 
     def request_shutdown(self) -> None:
         self._shutdown_requested = True
 
     async def stop(self) -> None:
-        self.shutdown()
+        await super().stop()
         self._started = False
 
     async def provider_status(self) -> dict[str, Any]:

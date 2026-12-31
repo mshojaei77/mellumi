@@ -1,6 +1,6 @@
 # Persistent tasks and scheduling
 
-ReActor can persist scheduled and autonomous tasks in the same local SQLite
+Mellumi can persist scheduled and autonomous tasks in the same local SQLite
 database as conversations and memories. No queue server, container or cloud
 service is required.
 
@@ -98,7 +98,7 @@ store.resume_task(task_id, allow_side_effects=True)  # explicit review
 
 Non-idempotent interrupted tasks refuse a bare resume because the previous run
 may have sent an email, moved a file, or made a purchase. This is intentional:
-ReActor will not silently duplicate external side effects.
+Mellumi will not silently duplicate external side effects.
 
 ## Engine
 

@@ -1,0 +1,754 @@
+.mochi-avatar {
+  display: block;
+  width: 72px;
+  height: 72px;
+  max-width: none;
+  max-height: none;
+  flex: 0 0 auto;
+  overflow: visible;
+
+  --mochi-shell-top: #eee6fa;
+  --mochi-shell-middle: #d3c4ef;
+  --mochi-shell-bottom: #a991d4;
+  --mochi-fold-top: #c9b8eb;
+  --mochi-fold-bottom: #9178c1;
+  --mochi-outline: rgb(103 78 145 / 34%);
+  --mochi-fold-line: rgb(94 70 132 / 42%);
+  --mochi-seam: rgb(126 93 161 / 34%);
+  --mochi-limb-light: #e6daf7;
+  --mochi-limb-dark: #b19bd8;
+  --mochi-limb-edge: rgb(105 80 143 / 32%);
+  --mochi-blush: #d987a9;
+  --mochi-iris: #8168aa;
+  --mochi-pupil: #352a47;
+  --mochi-mouth: #60476c;
+  --mochi-screen-light: #f7f1ff;
+  --mochi-screen-dark: #b9a8df;
+  --mochi-page-light: #fffaf1;
+  --mochi-page-dark: #e9deef;
+}
+
+.mochi-avatar[data-variant="velvet"] {
+  --mochi-shell-top: #f0e9fa;
+  --mochi-shell-middle: #ceb9eb;
+  --mochi-shell-bottom: #987ecb;
+  --mochi-fold-top: #c9b5ed;
+  --mochi-fold-bottom: #856bb7;
+  --mochi-limb-light: #eee5fb;
+  --mochi-limb-dark: #b39bd9;
+}
+
+.mochi-avatar[data-variant="velvet"] .mochi-shell-light {
+  opacity: 0.9;
+}
+
+.mochi-avatar[data-variant="velvet"] .mochi-shell-gloss {
+  opacity: 0.42;
+}
+
+.mochi-avatar[data-variant="plush"] {
+  --mochi-shell-top: #fff8f1;
+  --mochi-shell-middle: #f1e2ee;
+  --mochi-shell-bottom: #cbb2de;
+  --mochi-fold-top: #d7c8f1;
+  --mochi-fold-bottom: #a48bcf;
+  --mochi-outline: rgb(119 92 147 / 30%);
+  --mochi-fold-line: rgb(112 84 143 / 37%);
+  --mochi-limb-light: #fff8f0;
+  --mochi-limb-dark: #c9b6df;
+  --mochi-page-light: #fffdf6;
+  --mochi-page-dark: #e8dfeb;
+}
+
+.mochi-avatar[data-variant="plush"] .mochi-shell-light {
+  opacity: 0.66;
+}
+
+.mochi-avatar[data-variant="plush"] .mochi-shell-gloss {
+  opacity: 0.19;
+}
+
+.mochi-avatar[data-variant="minimal"] {
+  --mochi-shell-top: #e9e4f1;
+  --mochi-shell-middle: #cec5df;
+  --mochi-shell-bottom: #aa9dc5;
+  --mochi-fold-top: #beb0d9;
+  --mochi-fold-bottom: #8d7aaf;
+  --mochi-outline: rgb(104 82 141 / 28%);
+  --mochi-fold-line: rgb(94 73 128 / 34%);
+  --mochi-limb-light: #e6def3;
+  --mochi-limb-dark: #b7a5d7;
+}
+
+.mochi-avatar[data-variant="minimal"] .mochi-shell-light {
+  opacity: 0.42;
+}
+
+.mochi-avatar[data-variant="minimal"] .mochi-shell-gloss {
+  opacity: 0.08;
+}
+
+.mochi-avatar.reactor-mascot-icon {
+  width: 28px;
+  height: 28px;
+}
+
+.mochi-avatar.reactor-mascot-small {
+  width: 36px;
+  height: 36px;
+}
+
+.mochi-avatar.reactor-mascot-medium {
+  width: 72px;
+  height: 72px;
+}
+
+.mochi-avatar.reactor-mascot-large {
+  width: 132px;
+  height: 132px;
+}
+
+.mochi-shadow {
+  fill: rgb(54 41 75 / 15%);
+  filter: blur(2px);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 480ms cubic-bezier(0.2, 0.75, 0.24, 1);
+}
+
+.mochi-shell-stop-top {
+  stop-color: var(--mochi-shell-top);
+}
+
+.mochi-shell-stop-middle {
+  stop-color: var(--mochi-shell-middle);
+}
+
+.mochi-shell-stop-bottom {
+  stop-color: var(--mochi-shell-bottom);
+}
+
+.mochi-shade-stop {
+  stop-color: #79658f;
+}
+
+.mochi-fold-stop-top {
+  stop-color: var(--mochi-fold-top);
+}
+
+.mochi-fold-stop-bottom {
+  stop-color: var(--mochi-fold-bottom);
+}
+
+.mochi-light-stop {
+  stop-color: #fff;
+}
+
+.mochi-shadow-stop {
+  stop-color: #60487c;
+}
+
+.mochi-limb-stop-light {
+  stop-color: var(--mochi-limb-light);
+}
+
+.mochi-limb-stop-dark {
+  stop-color: var(--mochi-limb-dark);
+}
+
+.mochi-blush-stop {
+  stop-color: var(--mochi-blush);
+}
+
+.mochi-screen-stop-light {
+  stop-color: var(--mochi-screen-light);
+}
+
+.mochi-screen-stop-dark {
+  stop-color: var(--mochi-screen-dark);
+}
+
+.mochi-page-stop-light {
+  stop-color: var(--mochi-page-light);
+}
+
+.mochi-page-stop-dark {
+  stop-color: var(--mochi-page-dark);
+}
+
+.mochi-shell-group {
+  transform-box: fill-box;
+  transform-origin: 50% 77%;
+  transition: transform 300ms cubic-bezier(0.2, 0.75, 0.24, 1);
+}
+
+.mochi-shell {
+  filter: drop-shadow(0 2px 3px rgb(63 46 83 / 10%));
+  stroke: var(--mochi-outline);
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+}
+
+.mochi-shell-light {
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.mochi-shell-gloss {
+  fill: #fff;
+  opacity: 0.24;
+  pointer-events: none;
+}
+
+.mochi-shell-shade {
+  opacity: 0.38;
+  pointer-events: none;
+}
+
+.mochi-shell-rim,
+.mochi-fold-highlight {
+  fill: none;
+  stroke: rgb(255 255 255 / 70%);
+  stroke-linecap: round;
+  stroke-width: 2.1;
+  opacity: 0.82;
+}
+
+.mochi-fold-occlusion {
+  opacity: 0.74;
+  pointer-events: none;
+}
+
+.mochi-fold {
+  filter: drop-shadow(0 2px 2px rgb(60 43 81 / 12%));
+  stroke: rgb(92 69 130 / 25%);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  transition: transform 260ms cubic-bezier(0.2, 0.75, 0.24, 1);
+}
+
+.mochi-crease,
+.mochi-lower-seam {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.mochi-crease {
+  stroke: var(--mochi-fold-line);
+  stroke-width: 1.8;
+}
+
+.mochi-lower-seam {
+  stroke: var(--mochi-seam);
+  stroke-width: 1.7;
+}
+
+.mochi-foot,
+.mochi-hand {
+  fill: var(--mochi-limb-dark);
+  stroke: var(--mochi-limb-edge);
+  stroke-width: 1;
+}
+
+.mochi-arm {
+  transform-box: fill-box;
+  transform-origin: 50% 30%;
+  transition: transform 280ms cubic-bezier(0.2, 0.75, 0.24, 1);
+}
+
+.mochi-arm path {
+  fill: none;
+  stroke: var(--mochi-limb-edge);
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+
+.mochi-hand {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 180ms ease-out;
+}
+
+.mochi-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 180ms ease-out;
+}
+
+.mochi-eye-group {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.mochi-eye-white {
+  fill: #fffaff;
+  stroke: rgb(101 76 138 / 19%);
+  stroke-width: 0.7;
+}
+
+.mochi-iris {
+  fill: var(--mochi-iris);
+}
+
+.mochi-pupil {
+  fill: var(--mochi-pupil);
+}
+
+.mochi-eye-glint {
+  fill: #fff;
+}
+
+.mochi-eye-glint-small {
+  fill: rgb(255 255 255 / 82%);
+}
+
+.mochi-eye-gaze {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 200ms ease-out;
+}
+
+.mochi-brow {
+  fill: none;
+  stroke: rgb(86 65 116 / 72%);
+  stroke-linecap: round;
+  stroke-width: 2.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 180ms ease-out;
+}
+
+.mochi-cheek {
+  opacity: 0.76;
+}
+
+.mochi-mouth,
+.mochi-mouth-concern,
+.mochi-mouth-thinking,
+.mochi-mouth-waiting {
+  fill: none;
+  stroke: var(--mochi-mouth);
+  stroke-linecap: round;
+  stroke-width: 3;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: opacity 140ms ease-out, transform 180ms ease-out;
+}
+
+.mochi-mouth-open,
+.mochi-mouth-highlight,
+.mochi-mouth-concern,
+.mochi-mouth-thinking,
+.mochi-mouth-waiting {
+  display: none;
+}
+
+.mochi-laptop,
+.mochi-book {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(4px) scale(0.94);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    opacity 170ms ease-out,
+    transform 230ms cubic-bezier(0.2, 0.75, 0.24, 1),
+    visibility 0s linear 230ms;
+}
+
+.mochi-laptop-frame {
+  fill: #51465f;
+  stroke: rgb(48 37 64 / 35%);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.mochi-laptop-screen {
+  stroke: #8d78b2;
+  stroke-width: 0.8;
+  stroke-linejoin: round;
+}
+
+.mochi-laptop-glint {
+  fill: none;
+  stroke: rgb(255 255 255 / 83%);
+  stroke-linecap: round;
+  stroke-width: 1.2;
+}
+
+.mochi-laptop-line {
+  fill: none;
+  stroke: rgb(111 91 151 / 64%);
+  stroke-linecap: round;
+  stroke-width: 0.8;
+}
+
+.mochi-laptop-base {
+  fill: #9a88b4;
+  stroke: #67577f;
+  stroke-width: 0.8;
+  stroke-linejoin: round;
+}
+
+.mochi-laptop-keys {
+  fill: none;
+  stroke: rgb(255 255 255 / 65%);
+  stroke-linecap: round;
+  stroke-width: 0.7;
+}
+
+.mochi-book-cover {
+  fill: #a58fca;
+  stroke: #79639c;
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.mochi-book-page {
+  stroke: rgb(100 76 131 / 34%);
+  stroke-width: 0.65;
+  stroke-linejoin: round;
+}
+
+.mochi-book-spine,
+.mochi-book-lines {
+  fill: none;
+  stroke: #8b75ad;
+  stroke-linecap: round;
+  stroke-width: 0.8;
+}
+
+.mochi-book-page-turn {
+  fill: #fffaf0;
+  stroke: rgb(126 101 153 / 28%);
+  stroke-width: 0.6;
+  transform-box: fill-box;
+  transform-origin: left center;
+}
+
+.mochi-state-idle .mochi-shell-group {
+  animation: mochi-breathe 4.8s ease-in-out infinite;
+}
+
+.mochi-state-idle .mochi-eye-group,
+.mochi-state-thinking .mochi-eye-group,
+.mochi-state-working .mochi-eye-group,
+.mochi-state-reading .mochi-eye-group,
+.mochi-state-waiting .mochi-eye-group {
+  animation: mochi-blink 5.4s ease-in-out infinite;
+}
+
+.mochi-state-idle .mochi-eye-group:nth-child(2),
+.mochi-state-thinking .mochi-eye-group:nth-child(2),
+.mochi-state-working .mochi-eye-group:nth-child(2),
+.mochi-state-reading .mochi-eye-group:nth-child(2),
+.mochi-state-waiting .mochi-eye-group:nth-child(2) {
+  animation-delay: 80ms;
+}
+
+.mochi-state-acknowledged .mochi-shell-group {
+  transform: translateY(1px) rotate(0.7deg);
+  animation: mochi-acknowledge 760ms cubic-bezier(0.2, 0.75, 0.24, 1) both;
+}
+
+.mochi-state-acknowledged .mochi-eyes {
+  transform: scaleY(1.04);
+}
+
+.mochi-state-acknowledged .mochi-brow {
+  transform: translateY(-1px);
+}
+
+.mochi-state-thinking .mochi-shell-group {
+  transform: translateY(-1px) rotate(-1.6deg);
+  animation: mochi-thinking 3.2s ease-in-out infinite;
+}
+
+.mochi-state-thinking .mochi-eye-gaze {
+  transform: translate(2px, -2px);
+  animation: mochi-think-glance 2.8s ease-in-out infinite;
+}
+
+.mochi-state-thinking .mochi-brow-left {
+  transform: translateY(-1px) rotate(-4deg);
+}
+
+.mochi-state-thinking .mochi-mouth {
+  display: none;
+}
+
+.mochi-state-thinking .mochi-mouth-thinking {
+  display: block;
+}
+
+.mochi-state-working .mochi-shell-group {
+  transform: translate(1px, 2px) rotate(1.4deg);
+}
+
+.mochi-state-working .mochi-eye-gaze {
+  transform: translateY(3px);
+}
+
+.mochi-state-working .mochi-arm-left {
+  transform: translate(18px, 2px) rotate(7deg);
+}
+
+.mochi-state-working .mochi-arm-right {
+  transform: translate(-18px, 2px) rotate(-7deg);
+}
+
+.mochi-state-working .mochi-hand-left {
+  transform: translate(18px, 2px);
+  animation: mochi-type-left 520ms ease-in-out infinite;
+}
+
+.mochi-state-working .mochi-hand-right {
+  transform: translate(-18px, 2px);
+  animation: mochi-type-right 520ms ease-in-out infinite;
+  animation-delay: -260ms;
+}
+
+.mochi-state-working .mochi-laptop,
+.mochi-state-reading .mochi-book {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+  transition-delay: 0s;
+}
+
+.mochi-state-reading .mochi-shell-group {
+  transform: translateY(2px) rotate(-1deg);
+}
+
+.mochi-state-reading .mochi-eye-gaze {
+  transform: translateY(5px);
+}
+
+.mochi-state-reading .mochi-arm-left {
+  transform: translate(8px, 4px) rotate(4deg);
+}
+
+.mochi-state-reading .mochi-arm-right {
+  transform: translate(-8px, 4px) rotate(-4deg);
+}
+
+.mochi-state-reading .mochi-hand-left {
+  transform: translate(8px, 5px);
+}
+
+.mochi-state-reading .mochi-hand-right {
+  transform: translate(-8px, 5px);
+}
+
+.mochi-state-reading .mochi-book-page-turn {
+  animation: mochi-page-turn 2.9s ease-in-out infinite;
+}
+
+.mochi-state-waiting .mochi-shell-group {
+  transform: translateY(1px) rotate(-0.7deg);
+}
+
+.mochi-state-waiting .mochi-eye-gaze {
+  transform: translateY(-1px);
+}
+
+.mochi-state-waiting .mochi-brow-right {
+  transform: translateY(-1px) rotate(3deg);
+}
+
+.mochi-state-waiting .mochi-mouth {
+  display: none;
+}
+
+.mochi-state-waiting .mochi-mouth-waiting {
+  display: block;
+}
+
+.mochi-state-success .mochi-shell-group {
+  animation: mochi-success 650ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.mochi-state-success .mochi-mouth,
+.mochi-state-error .mochi-mouth {
+  display: none;
+}
+
+.mochi-state-success .mochi-mouth-open {
+  display: block;
+  fill: #67446f;
+  stroke: #67446f;
+  stroke-width: 1.2;
+}
+
+.mochi-state-success .mochi-mouth-highlight {
+  display: block;
+  fill: none;
+  stroke: #f2b1c8;
+  stroke-linecap: round;
+  stroke-width: 1.4;
+}
+
+.mochi-state-error .mochi-shell-group {
+  transform: translateY(1px);
+}
+
+.mochi-state-error .mochi-eyes {
+  transform: scaleY(0.9);
+}
+
+.mochi-state-error .mochi-brow-left {
+  transform: translateY(1px) rotate(8deg);
+}
+
+.mochi-state-error .mochi-brow-right {
+  transform: translateY(1px) rotate(-8deg);
+}
+
+.mochi-state-error .mochi-mouth-concern {
+  display: block;
+}
+
+.mochi-state-offline .mochi-eyes {
+  transform: scaleY(0.78);
+}
+
+.mochi-avatar-static *,
+.mochi-avatar-static {
+  animation: none !important;
+  transition: none !important;
+}
+
+.chat-presence .mochi-avatar {
+  width: 68px;
+  height: 68px;
+}
+
+.onboarding-welcome .mochi-avatar {
+  width: clamp(142px, 24vw, 196px);
+  height: clamp(142px, 24vw, 196px);
+}
+
+@keyframes mochi-breathe {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-0.65px) scale(1.006, 1.003);
+  }
+}
+
+@keyframes mochi-blink {
+  0%,
+  46%,
+  51%,
+  100% {
+    transform: scaleY(1);
+  }
+  48%,
+  49% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes mochi-acknowledge {
+  0% {
+    transform: translateY(0) rotate(0);
+  }
+  31% {
+    transform: translateY(2px) rotate(1.8deg);
+  }
+  58% {
+    transform: translateY(-1px) rotate(-0.8deg);
+  }
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+}
+
+@keyframes mochi-thinking {
+  0%,
+  100% {
+    transform: translateY(-1px) rotate(-1.2deg);
+  }
+  50% {
+    transform: translateY(-1.5px) rotate(-2.2deg);
+  }
+}
+
+@keyframes mochi-think-glance {
+  0%,
+  100% {
+    transform: translate(2px, -2px);
+  }
+  48%,
+  58% {
+    transform: translate(-1px, -1px);
+  }
+}
+
+@keyframes mochi-type-left {
+  0%,
+  100% {
+    transform: translate(18px, 2px);
+  }
+  50% {
+    transform: translate(18px, 0);
+  }
+}
+
+@keyframes mochi-type-right {
+  0%,
+  100% {
+    transform: translate(-18px, 0);
+  }
+  50% {
+    transform: translate(-18px, 2px);
+  }
+}
+
+@keyframes mochi-page-turn {
+  0%,
+  45%,
+  100% {
+    transform: scaleX(1);
+  }
+  53%,
+  58% {
+    transform: scaleX(0.76) translateX(1px);
+  }
+  66% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes mochi-success {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  38% {
+    transform: translateY(-3px) scale(1.018, 0.99);
+  }
+  66% {
+    transform: translateY(1px) scale(0.995, 1.005);
+  }
+}
+
+@media (max-width: 600px) {
+  .chat-presence .mochi-avatar {
+    width: 56px;
+    height: 56px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mochi-avatar,
+  .mochi-avatar * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

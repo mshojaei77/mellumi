@@ -42,6 +42,7 @@ TaskState = Literal[
 ]
 
 Runner = Callable[[dict[str, Any], "CancelToken"], Awaitable[str]]
+_PRIORITY_AGE_SECONDS = 60.0
 
 _ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     "pending": {"running", "paused", "cancelled", "completed"},
@@ -153,6 +154,8 @@ def compute_next_run(
         if interval <= 0:
             raise ValueError("interval_seconds must be positive")
         if after < anchor:
+            if until is not None and anchor > until:
+                return None
             return anchor
         offset = int((after - anchor).total_seconds() // interval) + 1
         candidate = anchor + timedelta(seconds=offset * interval)
@@ -195,8 +198,25 @@ class TaskStore(PersonalStore):
 
     def __init__(self, path: str | Path | None = None) -> None:
         super().__init__(path)
+        self._task_wake_listeners: set[Callable[[], None]] = set()
         with self._transaction() as conn:
             conn.executescript(_TASK_SCHEMA)
+
+    def add_task_wake_listener(self, listener: Callable[[], None]) -> None:
+        """Register an in-process wake-up hint; SQLite remains authoritative."""
+        with self._lock:
+            self._task_wake_listeners.add(listener)
+
+    def remove_task_wake_listener(self, listener: Callable[[], None]) -> None:
+        with self._lock:
+            self._task_wake_listeners.discard(listener)
+
+    def _notify_task_change(self) -> None:
+        with self._lock:
+            listeners = tuple(self._task_wake_listeners)
+        for listener in listeners:
+            with contextlib.suppress(Exception):
+                listener()
 
     # ------------------------------------------------------------------
     # Creation and reads
@@ -228,7 +248,9 @@ class TaskStore(PersonalStore):
             raise ValueError("schedule must be an object with a kind")
 
         current = now or datetime.now(UTC)
-        next_run = compute_next_run(schedule, current)
+        until_value = schedule.get("until")
+        until = _parse_iso(str(until_value)) if until_value else None
+        next_run = compute_next_run(schedule, current, until=until)
         if next_run is None:
             raise ValueError("schedule has no future run")
 
@@ -268,6 +290,7 @@ class TaskStore(PersonalStore):
                 "waiting_approval" if requires_approval else "pending",
                 "created",
             )
+        self._notify_task_change()
         return task_id
 
     def _row_to_task(self, row: Any) -> dict[str, Any]:
@@ -309,10 +332,10 @@ class TaskStore(PersonalStore):
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id, task_id, from_state, to_state, reason, created_at "
-                "FROM task_events WHERE task_id = ? ORDER BY id LIMIT ?",
+                "FROM task_events WHERE task_id = ? ORDER BY id DESC LIMIT ?",
                 (task_id, limit),
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [dict(row) for row in reversed(rows)]
 
     def _record_event(
         self,
@@ -331,11 +354,18 @@ class TaskStore(PersonalStore):
     # ------------------------------------------------------------------
     # Atomic claims and transitions
     # ------------------------------------------------------------------
-    def claim_due(self, now: datetime, limit: int = 50) -> list[dict[str, Any]]:
+    def claim_due(
+        self,
+        now: datetime,
+        limit: int = 50,
+        *,
+        exclude_runners: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
         """Atomically claim due pending tasks, returning only the claimed rows."""
         if limit < 1:
             raise ValueError("limit must be >= 1")
         now_text = iso_utc(now)
+        excluded = sorted(exclude_runners or ())
         with self._transaction() as conn:
             rows = conn.execute(
                 "UPDATE tasks "
@@ -344,12 +374,37 @@ class TaskStore(PersonalStore):
                 "WHERE id IN ("
                 "  SELECT id FROM tasks "
                 "  WHERE state = 'pending' AND next_run_at <= ? "
-                "  ORDER BY next_run_at ASC, priority DESC LIMIT ?"
+                "    AND runner NOT IN (SELECT value FROM json_each(?)) "
+                "  ORDER BY next_run_at ASC, "
+                "    (priority + CAST(MAX(0.0, "
+                "      (julianday(?) - julianday(created_at)) * 86400.0 / ?) AS INTEGER)) DESC, "
+                "    created_at ASC, id ASC LIMIT ?"
                 ") "
                 "RETURNING *",
-                (now_text, now_text, now_text, limit),
+                (
+                    now_text,
+                    now_text,
+                    now_text,
+                    json.dumps(excluded),
+                    now_text,
+                    _PRIORITY_AGE_SECONDS,
+                    limit,
+                ),
             ).fetchall()
         return [self._row_to_task(row) for row in rows]
+
+    def next_pending_run_at(self, *, exclude_runners: set[str] | None = None) -> datetime | None:
+        """Return the next pending time not currently blocked by runner capacity."""
+        excluded = sorted(exclude_runners or ())
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT MIN(next_run_at) AS next_run_at FROM tasks "
+                "WHERE state = 'pending' AND next_run_at IS NOT NULL "
+                "AND runner NOT IN (SELECT value FROM json_each(?))",
+                (json.dumps(excluded),),
+            ).fetchone()
+        value = row["next_run_at"] if row is not None else None
+        return _parse_iso(value) if value else None
 
     def complete_task(
         self,
@@ -392,7 +447,8 @@ class TaskStore(PersonalStore):
                 new_state,
                 "recurring next run scheduled" if next_run_at is not None else "completed",
             )
-            return True
+        self._notify_task_change()
+        return True
 
     def fail_task(
         self,
@@ -504,6 +560,35 @@ class TaskStore(PersonalStore):
                 return True
             return False
 
+    def retry_task(
+        self,
+        task_id: str,
+        *,
+        allow_side_effects: bool = False,
+        now: datetime | None = None,
+    ) -> bool:
+        """Retry an exhausted failed task, requiring consent for non-idempotent work."""
+        current = now or datetime.now(UTC)
+        with self._transaction() as conn:
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            if row is None or row["state"] != "failed":
+                return False
+            if not (bool(row["idempotent"]) or allow_side_effects):
+                raise ValueError(
+                    "failed task may have side effects; "
+                    "pass allow_side_effects=True only after reviewing the outcome"
+                )
+            conn.execute(
+                "UPDATE tasks SET state = 'pending', next_run_at = ?, updated_at = ?, "
+                "attempt = 0, last_error = NULL, last_result = NULL, finished_at = NULL, "
+                "cancel_requested = 0, pause_requested = 0, resume_count = resume_count + 1 "
+                "WHERE id = ?",
+                (iso_utc(current), iso_utc(current), task_id),
+            )
+            self._record_event(conn, task_id, "failed", "pending", "retry requested")
+        self._notify_task_change()
+        return True
+
     def approve_task(self, task_id: str, *, now: datetime | None = None) -> bool:
         current = now or datetime.now(UTC)
         with self._transaction() as conn:
@@ -516,7 +601,8 @@ class TaskStore(PersonalStore):
                 (iso_utc(current), iso_utc(current), task_id),
             )
             self._record_event(conn, task_id, "waiting_approval", "pending", "approved")
-            return True
+        self._notify_task_change()
+        return True
 
     def reject_task(self, task_id: str, reason: str, *, now: datetime | None = None) -> bool:
         current = now or datetime.now(UTC)
@@ -568,18 +654,20 @@ class TaskStore(PersonalStore):
                     "pending",
                     "resumed with side-effect allowance" if allow_side_effects else "resumed",
                 )
-                return True
-            if row["state"] == "paused":
+            elif row["state"] == "paused":
                 conn.execute(
                     "UPDATE tasks SET state = 'pending', next_run_at = ?, updated_at = ?, "
                     "pause_requested = 0 WHERE id = ?",
                     (iso_utc(current), iso_utc(current), task_id),
                 )
                 self._record_event(conn, task_id, "paused", "pending", "resumed")
-                return True
-            raise ValueError(
-                f"task {task_id} is {row['state']}; only interrupted or paused tasks can be resumed"
-            )
+            else:
+                raise ValueError(
+                    f"task {task_id} is {row['state']}; "
+                    "only interrupted or paused tasks can be resumed"
+                )
+        self._notify_task_change()
+        return True
 
     def recover_stale_running(
         self, *, lease_seconds: int = 300, now: datetime | None = None
@@ -596,7 +684,7 @@ class TaskStore(PersonalStore):
             rows = conn.execute(
                 "UPDATE tasks SET state = 'interrupted', finished_at = ?, updated_at = ?, "
                 "last_error = 'interrupted: lease expired', next_run_at = NULL "
-                "WHERE state = 'running' AND updated_at < ? RETURNING id",
+                "WHERE state = 'running' AND updated_at <= ? RETURNING id",
                 (iso_utc(current), iso_utc(current), cutoff),
             ).fetchall()
             for row in rows:
@@ -615,29 +703,178 @@ class TaskEngine:
         poll_interval: float = 1.0,
         max_concurrency: int = 2,
         now_func: Callable[[], datetime] | None = None,
+        runner_providers: dict[str, str] | None = None,
+        provider_concurrency: dict[str, int] | None = None,
     ) -> None:
         self._store = store
         self._runners = dict(runners)
         self._poll_interval = max(0.05, poll_interval)
         self._max_concurrency = max(1, max_concurrency)
         self._now = now_func or (lambda: datetime.now(UTC))
-        self._loop: asyncio.Task[None] | None = None
+        self._runner_providers = dict(runner_providers or {})
+        self._provider_concurrency = dict(provider_concurrency or {})
+        if any(limit < 1 for limit in self._provider_concurrency.values()):
+            raise ValueError("provider concurrency limits must be >= 1")
+        if self._provider_concurrency and not self._runner_providers:
+            raise ValueError("provider concurrency limits require runner_providers")
+        self._provider_active: dict[str, int] = {}
+        self._slots = asyncio.Semaphore(self._max_concurrency)
+        self._reconcile_interval = max(1.0, self._poll_interval)
+        self._workers: list[asyncio.Task[None]] = []
+        self._manual_workers: set[asyncio.Task[Any]] = set()
         self._stopping: asyncio.Event | None = None
+        self._wake_event: asyncio.Event | None = None
+        self._store_listener: Callable[[], None] | None = None
         self.errors: list[str] = []
 
     async def run_once(self, limit: int = 50) -> list[str]:
-        now = self._now()
-        due = self._store.claim_due(now, limit=min(limit, self._max_concurrency))
-        if not due:
-            return []
-        semaphore = asyncio.Semaphore(self._max_concurrency)
+        """Run at most one global worker-width of due tasks and wait for them.
 
-        async def run_one(task: dict[str, Any]) -> None:
-            async with semaphore:
-                await self._execute(task)
+        The continuous scheduler does not use this finite batch helper.
+        """
+        if limit < 1:
+            raise ValueError("limit must be >= 1")
+        slot_count = min(limit, self._max_concurrency)
 
-        await asyncio.gather(*(run_one(task) for task in due))
-        return [task["id"] for task in due]
+        async def run_slot() -> str | None:
+            current = asyncio.current_task()
+            if current is not None:
+                self._manual_workers.add(current)
+            try:
+                async with self._slots:
+                    task, provider = self._claim_one()
+                    if task is None:
+                        return None
+                    await self._execute_guarded(task, provider)
+                    return str(task["id"])
+            finally:
+                if current is not None:
+                    self._manual_workers.discard(current)
+
+        results = await asyncio.gather(
+            *(run_slot() for _ in range(slot_count)),
+            return_exceptions=True,
+        )
+        task_ids: list[str] = []
+        for result in results:
+            if isinstance(result, BaseException):
+                if not isinstance(result, asyncio.CancelledError):
+                    self.errors.append(f"run_once worker: {type(result).__name__}: {result}")
+            elif result is not None:
+                task_ids.append(result)
+        return task_ids
+
+    def _excluded_runners(self) -> set[str]:
+        saturated = {
+            provider
+            for provider, limit in self._provider_concurrency.items()
+            if self._provider_active.get(provider, 0) >= limit
+        }
+        return {
+            runner for runner, provider in self._runner_providers.items() if provider in saturated
+        }
+
+    def _claim_one(self) -> tuple[dict[str, Any] | None, str | None]:
+        provider_blocked_runners = self._excluded_runners()
+        claimed = self._store.claim_due(
+            self._now(),
+            limit=1,
+            exclude_runners=provider_blocked_runners,
+        )
+        if not claimed:
+            return None, None
+        task = claimed[0]
+        provider = self._runner_providers.get(str(task["runner"]))
+        if provider in self._provider_concurrency:
+            self._provider_active[provider] = self._provider_active.get(provider, 0) + 1
+        return task, provider
+
+    def _release_provider(self, provider: str | None) -> None:
+        if provider in self._provider_concurrency:
+            active = self._provider_active.get(provider, 0) - 1
+            if active > 0:
+                self._provider_active[provider] = active
+            else:
+                self._provider_active.pop(provider, None)
+
+    async def _execute_guarded(self, task: dict[str, Any], provider: str | None) -> None:
+        current = asyncio.current_task()
+        try:
+            await self._execute(task)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            task_id = str(task["id"])
+            self.errors.append(f"{task_id}: worker isolated {type(exc).__name__}: {exc}")
+            try:
+                current_task = self._store.get_task(task_id)
+                if current_task is not None and current_task["state"] == "running":
+                    self._store.interrupt_task(
+                        task_id,
+                        "worker failed while recording task outcome",
+                        now=self._now(),
+                    )
+            except Exception as store_exc:
+                self.errors.append(
+                    f"{task_id}: interruption recording failed: {type(store_exc).__name__}"
+                )
+        finally:
+            self._release_provider(provider)
+            self.wake()
+            if current is not None:
+                self._manual_workers.discard(current)
+
+    def wake(self) -> None:
+        """Wake worker slots to re-read durable task state."""
+        if self._wake_event is not None:
+            self._wake_event.set()
+
+    async def _worker(self, slot: int) -> None:
+        assert self._stopping is not None
+        assert self._wake_event is not None
+        while not self._stopping.is_set():
+            self._wake_event.clear()
+            next_run_at: datetime | None = None
+            try:
+                async with self._slots:
+                    task, provider = self._claim_one()
+                    if task is not None:
+                        await self._execute_guarded(task, provider)
+                        continue
+                    next_run_at = self._store.next_pending_run_at(
+                        exclude_runners=self._excluded_runners()
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.errors.append(f"worker {slot}: {type(exc).__name__}: {exc}")
+
+            if self._stopping.is_set():
+                return
+            if self._wake_event.is_set():
+                continue
+            timeout = self._wait_timeout(next_run_at)
+            try:
+                if timeout is None:
+                    await asyncio.wait_for(
+                        self._wake_event.wait(),
+                        timeout=self._reconcile_interval,
+                    )
+                else:
+                    await asyncio.wait_for(
+                        self._wake_event.wait(),
+                        timeout=min(timeout, self._reconcile_interval),
+                    )
+            except TimeoutError:
+                # Reconcile durable SQLite state occasionally for changes made
+                # by another process; normal in-process submissions wake directly.
+                continue
+
+    def _wait_timeout(self, next_run_at: datetime | None) -> float | None:
+        if next_run_at is None:
+            return None
+        remaining = (next_run_at - self._now()).total_seconds()
+        return max(0.05, remaining)
 
     async def _execute(self, task: dict[str, Any]) -> None:
         task_id = task["id"]
@@ -722,26 +959,39 @@ class TaskEngine:
                 return
 
     async def start(self) -> None:
-        if self._loop is not None:
+        if any(not worker.done() for worker in self._workers):
             return
         self._stopping = asyncio.Event()
-        self._loop = asyncio.create_task(self._run_forever())
+        self._wake_event = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        wake_event = self._wake_event
 
-    async def _run_forever(self) -> None:
-        assert self._stopping is not None
-        while not self._stopping.is_set():
-            try:
-                await self.run_once()
-            except Exception as exc:  # keep the scheduler alive across task errors
-                self.errors.append(f"scheduler: {type(exc).__name__}: {exc}")
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._stopping.wait(), timeout=self._poll_interval)
+        def store_changed() -> None:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(wake_event.set)
+
+        self._store_listener = store_changed
+        self._store.add_task_wake_listener(store_changed)
+        self._workers = [
+            asyncio.create_task(self._worker(slot), name=f"reactmcp-task-worker:{slot}")
+            for slot in range(self._max_concurrency)
+        ]
 
     async def stop(self) -> None:
-        if self._stopping is not None:
-            self._stopping.set()
-        if self._loop is not None:
-            self._loop.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._loop
-            self._loop = None
+        if self._stopping is None:
+            return
+        self._stopping.set()
+        self.wake()
+        if self._store_listener is not None:
+            self._store.remove_task_wake_listener(self._store_listener)
+        tasks = set(self._workers) | self._manual_workers
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._workers.clear()
+        self._manual_workers.clear()
+        self._store_listener = None
+        self._wake_event = None
+        self._stopping = None

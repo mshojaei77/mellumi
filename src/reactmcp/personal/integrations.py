@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import parse_qsl, urlsplit
 
 from reactmcp.personal.storage import PersonalStore, iso_utc
 
@@ -86,7 +87,7 @@ CATALOG: tuple[Integration, ...] = (
         ("windows", "macos", "linux"),
         "Set EXA_API_KEY and enable the built-in Exa MCP server.",
         "available",
-        "https://github.com/mshojaei77/ReActMCP/blob/main/docs/exa_docs.md",
+        "https://github.com/mshojaei77/mellumi/blob/main/docs/exa_docs.md",
         f"{sys.executable} servers/exa_web_search.py",
     ),
     _integration(
@@ -101,7 +102,7 @@ CATALOG: tuple[Integration, ...] = (
         ("windows", "macos", "linux"),
         "Set FIRECRAWL_API_KEY and enable the built-in Firecrawl MCP server.",
         "available",
-        "https://github.com/mshojaei77/ReActMCP/blob/main/docs/fire_crawl_docs.md",
+        "https://github.com/mshojaei77/mellumi/blob/main/docs/fire_crawl_docs.md",
         f"{sys.executable} servers/fire_crawl.py",
     ),
     _integration(
@@ -129,7 +130,7 @@ CATALOG: tuple[Integration, ...] = (
         "none",
         "mcp",
         ("windows", "macos", "linux"),
-        "Install/run an isolated Playwright MCP server; ReActor launches it on demand.",
+        "Install/run an isolated Playwright MCP server; Mellumi launches it on demand.",
         "needs_configuration",
         "https://playwright.dev/mcp",
         "npx -y @playwright/mcp",
@@ -221,6 +222,10 @@ CATALOG: tuple[Integration, ...] = (
 )
 
 _CATALOG_BY_ID = {item.id: item for item in CATALOG}
+_SERVER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_CREDENTIAL_ARGUMENT = re.compile(
+    r"(?i)(?:api[_-]?key|token|password|secret|authorization)\s*[:=]\s*\S+"
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS connections (
@@ -303,6 +308,10 @@ class IntegrationStore(PersonalStore):
         enabled: bool = True,
         display_name: str | None = None,
     ) -> dict[str, Any]:
+        if not isinstance(integration_id, str):
+            raise ValueError("integration_id must be a string")
+        if not isinstance(trusted, bool) or not isinstance(enabled, bool):
+            raise ValueError("trusted and enabled must be booleans")
         integration = _CATALOG_BY_ID.get(integration_id)
         if integration is None:
             raise ValueError(f"unknown integration: {integration_id!r}")
@@ -311,17 +320,82 @@ class IntegrationStore(PersonalStore):
                 f"{integration.name} is not connectable in this build: "
                 f"{integration.setup}. See the integration catalog for the blocker."
             )
-        if transport == "stdio" and not command:
-            raise ValueError("stdio connections require a command")
-        if transport == "streamable_http" and not url:
+        if not isinstance(transport, str) or transport not in {"stdio", "streamable_http"}:
+            raise ValueError("transport must be stdio or streamable_http")
+        if not isinstance(server_name, str) or not _SERVER_NAME.fullmatch(server_name):
+            raise ValueError("server_name must use 1-64 letters, digits, '_' or '-'")
+        if transport == "stdio" and (
+            not isinstance(command, str) or not command.strip() or len(command) > 1024
+        ):
+            raise ValueError("stdio connections require a command of at most 1024 characters")
+        if transport == "streamable_http" and (
+            not isinstance(url, str) or not url.strip() or len(url) > 2048
+        ):
             raise ValueError("streamable_http connections require a url")
-        if any("\r" in value or "\n" in value for value in (command or "", url or "")):
+        if any(
+            character in value
+            for value in (command or "", url or "")
+            for character in ("\x00", "\r", "\n")
+        ):
             raise ValueError("command/url must not contain control characters")
-        if credential_env and not _is_env_name(credential_env):
+        if args is not None and not isinstance(args, list):
+            raise ValueError("arguments must be a list of strings")
+        clean_args = list(args or [])
+        if len(clean_args) > 64 or any(
+            not isinstance(value, str)
+            or len(value) > 4096
+            or any(character in value for character in ("\x00", "\r", "\n"))
+            for value in clean_args
+        ):
+            raise ValueError("arguments must contain at most 64 strings of at most 4096 characters")
+        if any(_CREDENTIAL_ARGUMENT.search(value) for value in clean_args):
+            raise ValueError("connection credentials must use environment-variable references")
+        if not isinstance(credential_env, str) or (
+            credential_env and not _is_env_name(credential_env)
+        ):
             raise ValueError("credential_env must be an environment variable name")
-        for header, env_name in (headers_env or {}).items():
-            if not _is_env_name(env_name):
+        if headers_env is not None and not isinstance(headers_env, dict):
+            raise ValueError("headers_env must be an object")
+        clean_headers_env = dict(headers_env or {})
+        if len(clean_headers_env) > 32:
+            raise ValueError("headers_env must contain at most 32 headers")
+        header_names: set[str] = set()
+        for header, env_name in clean_headers_env.items():
+            if (
+                not isinstance(header, str)
+                or not re.fullmatch(r"[A-Za-z0-9-]+", header)
+                or header.lower() in header_names
+            ):
+                raise ValueError("headers_env contains an invalid or duplicate header name")
+            header_names.add(header.lower())
+            if not isinstance(env_name, str) or not _is_env_name(env_name):
                 raise ValueError(f"header {header!r} must reference an environment variable name")
+        if transport == "streamable_http":
+            parts = urlsplit(url or "")
+            if (
+                parts.scheme not in {"http", "https"}
+                or not parts.netloc
+                or parts.username
+                or parts.password
+                or any(
+                    re.search(
+                        r"(?i)(?:^|[_-])(?:api[_-]?key|key|token|password|secret|authorization|auth|credential)(?:$|[_-])",
+                        key,
+                    )
+                    for key, _ in parse_qsl(parts.query, keep_blank_values=True)
+                )
+            ):
+                raise ValueError("url must be an absolute http(s) URL without credentials")
+            if credential_env:
+                raise ValueError("HTTP credentials must use headers_env")
+        if display_name is not None and (
+            not isinstance(display_name, str)
+            or not display_name.strip()
+            or len(display_name) > 128
+            or any(character in display_name for character in ("\x00", "\r", "\n"))
+        ):
+            raise ValueError("display_name must be a non-empty string of at most 128 characters")
+        display_name = display_name.strip() if display_name is not None else integration.name
 
         # Executable custom/third-party servers are never trusted implicitly.
         if integration.install == "mcp" and not trusted:
@@ -330,15 +404,18 @@ class IntegrationStore(PersonalStore):
                 "only after reviewing the server and its permissions"
             )
 
-        existing = self._conn.execute(
-            "SELECT id FROM connections WHERE integration_id = ?", (integration_id,)
-        ).fetchone()
-        if existing is not None:
-            raise ValueError(f"{integration.name} is already connected")
-
         connection_id = uuid.uuid4().hex
         now = iso_utc(datetime.now(UTC))
         with self._transaction() as conn:
+            existing = conn.execute(
+                "SELECT integration_id FROM connections "
+                "WHERE integration_id = ? OR server_name = ?",
+                (integration_id, server_name),
+            ).fetchone()
+            if existing is not None:
+                if existing["integration_id"] == integration_id:
+                    raise ValueError(f"{integration.name} is already connected")
+                raise ValueError(f"server name {server_name!r} is already connected")
             conn.execute(
                 "INSERT INTO connections "
                 "(id, integration_id, display_name, enabled, server_name, transport, "
@@ -348,14 +425,14 @@ class IntegrationStore(PersonalStore):
                 (
                     connection_id,
                     integration_id,
-                    display_name or integration.name,
+                    display_name,
                     1 if enabled else 0,
                     server_name,
                     transport,
                     command,
-                    json.dumps(list(args or [])),
+                    json.dumps(clean_args),
                     url,
-                    json.dumps(dict(headers_env or {}), ensure_ascii=False),
+                    json.dumps(clean_headers_env, ensure_ascii=False),
                     credential_env,
                     1 if trusted else 0,
                     now,

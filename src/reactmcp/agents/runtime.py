@@ -30,7 +30,7 @@ from reactmcp.core.policies import PermissionEngine
 from reactmcp.core.security import redact_text, sanitize_text
 from reactmcp.decisions.engine import DecisionEngine
 from reactmcp.decisions.models import DecisionResult, ToolBrief
-from reactmcp.mcp.manager import MCPManager
+from reactmcp.mcp.manager import MCPManager, MCPServerSessionPool
 from reactmcp.mcp.models import ToolSpec
 from reactmcp.mcp.registry import ToolRegistry
 from reactmcp.observability.tracer import Tracer, tracer_from_config
@@ -140,6 +140,7 @@ class AgentRuntime:
     def __init__(self, config: ReActMCPConfig, *, env: Mapping[str, str] | None = None) -> None:
         self._config = config
         self._env = env
+        self._session_pool = MCPServerSessionPool()
 
     @property
     def config(self) -> ReActMCPConfig:
@@ -157,6 +158,7 @@ class AgentRuntime:
         max_usd: float | None = None,
         model_parameters: dict[str, Any] | None = None,
         approval_handler: Any = None,
+        run_id: str | None = None,
         extra_secrets: Iterable[str] = (),
         observer: Any = None,
         instructions: str = "",
@@ -246,6 +248,7 @@ class AgentRuntime:
             manager = MCPManager(
                 config.enabled_servers,
                 tracer=tracer,
+                session_pool=self._session_pool,
                 reserve_retry=lambda spec: cost_guard.charge_tool(
                     spec.id, resolve_tool_cost(config, spec)
                 ),
@@ -318,13 +321,16 @@ class AgentRuntime:
                     elif not routing.skipped:
                         needs_review = True
             chosen_model_settings = config.models[chosen_model_name]
+            streaming_enabled = bool(
+                observer is not None and chosen_model_settings.capabilities.streaming
+            )
 
             chat_model = build_chat_model(
                 chosen_model_settings,
                 config_name=chosen_model_name,
                 env=self._env,
                 require_tool_calling=True,
-                **({"streaming": True} if observer else {}),
+                streaming=streaming_enabled,
             )
 
             policy = PermissionEngine(config.policies, execution=execution)
@@ -337,6 +343,7 @@ class AgentRuntime:
                 tracer=tracer,
                 approval_handler=approval_handler,
                 extra_secrets=tuple(extra_secrets),
+                run_id=run_id,
             )
             langchain_tools = build_langchain_tools(tools_available, invoker)
 
@@ -420,10 +427,37 @@ class AgentRuntime:
             if model_parameters:
                 invoke_kwargs["model_parameters"] = model_parameters
             try:
-                state = await asyncio.wait_for(
-                    agent.ainvoke(**invoke_kwargs),
-                    timeout=execution.timeout_seconds,
-                )
+                if not streaming_enabled:
+                    state = await asyncio.wait_for(
+                        agent.ainvoke(**invoke_kwargs),
+                        timeout=execution.timeout_seconds,
+                    )
+                else:
+
+                    async def stream_agent() -> dict[str, list[Any]]:
+                        streamed_messages: list[Any] = []
+                        async for part in agent.astream(
+                            **invoke_kwargs,
+                            stream_mode=["messages", "updates"],
+                            version="v2",
+                        ):
+                            if part.get("type") != "updates":
+                                continue
+                            updates = part.get("data")
+                            if not isinstance(updates, Mapping):
+                                continue
+                            for update in updates.values():
+                                if not isinstance(update, Mapping):
+                                    continue
+                                messages = update.get("messages")
+                                if isinstance(messages, list):
+                                    streamed_messages.extend(messages)
+                        return {"messages": streamed_messages}
+
+                    state = await asyncio.wait_for(
+                        stream_agent(),
+                        timeout=execution.timeout_seconds,
+                    )
             except BudgetExceededError as exc:
                 status = "budget_exceeded"
                 error_message = _safe_message(exc)
@@ -583,6 +617,10 @@ class AgentRuntime:
             server_failures=server_failures,
             error=error_message,
         )
+
+    async def aclose(self) -> None:
+        """Close app-scoped MCP sessions after active runs have released leases."""
+        await self._session_pool.aclose()
 
 
 __all__ = ["DEFAULT_SYSTEM_PROMPT", "AgentRuntime", "RunResult"]

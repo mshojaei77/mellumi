@@ -1,12 +1,12 @@
-# ReActor: build brief for a publish-ready Windows release
+# Mellumi: build brief for a publish-ready Windows release
 
-You are the lead engineer on ReActor. Turn this repository (the ReActMCP engine) into an installable Windows desktop AI agent that a non-developer can download and use. Work autonomously until the release candidate meets the **Definition of publish-ready** (section 10).
+You are the lead engineer on Mellumi. Turn this repository (the ReActMCP engine) into an installable Windows desktop AI companion that a non-developer can download and use. Work autonomously until the release candidate meets the **Definition of publish-ready** (section 10).
 
 ## 1. The product
 
 This workflow defines success:
 
-> A user installs ReActor, connects a model, asks it to investigate a technical subject, watches it search the web and inspect original sources, approves the creation of a research document, receives it, schedules a follow-up, closes the app, returns later and finds everything preserved.
+> A user installs Mellumi, connects a model, asks it to investigate a technical subject, watches it search the web and inspect original sources, approves the creation of a research document, receives it, schedules a follow-up, closes the app, returns later and finds everything preserved.
 
 Every engineering decision serves this workflow.
 
@@ -42,7 +42,7 @@ Where this brief and PLAN.md differ, this brief wins. PLAN.md describes code, te
 - Only local policy grants tool authority. Model output, MCP annotations, web pages and documents are untrusted.
 - Never automatically retry an operation that may have had a side effect.
 - Never silently fall back from a local model to a hosted one.
-- Preserve the `reactor` and `reactmcp` interfaces, the MIT license, product identity and sponsorship sections.
+- Preserve the `mellumi`, `reactor` and `reactmcp` CLI interfaces, the MIT license, product identity and sponsorship sections.
 - Commit small coherent changes and update the ledger after each.
 
 ## 5. Fixed decisions
@@ -130,7 +130,7 @@ For desktop evidence, drive the real app with `tauri-driver`, or with Playwright
 
 - [ ] Every phase meets its "done when"; S01–S12 have the required evidence.
 - [ ] CI is green, including silent install, launch health check and uninstall on a Windows runner.
-- [ ] `dist/ReActor-Setup-x64.exe`, `dist/ReActor-Portable-x64.zip` and `dist/SHA256SUMS.txt` exist.
+- [ ] `dist/Mellumi-Setup-x64.exe`, `dist/Mellumi-Portable-x64.zip` and `dist/SHA256SUMS.txt` exist.
 - [ ] Secret scans of git history and unpacked artifacts are clean; no development data is packaged.
 - [ ] README (screenshots, install, first run, limitations), CHANGELOG, SECURITY.md, PRIVACY.md (what leaves the machine and to whom) and third-party notices are accurate.
 - [ ] `docs/engineering/ACCEPTANCE_REPORT.md` and `acceptance-results.json` are complete.

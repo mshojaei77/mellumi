@@ -1,6 +1,6 @@
 # Personal storage and memory
 
-ReActor keeps personal state on the local filesystem by default in a single
+Mellumi keeps personal state on the local filesystem by default in a single
 SQLite database using WAL mode. There is no database server, container or cloud
 dependency.
 
@@ -8,6 +8,10 @@ dependency.
 - macOS: `~/Library/Application Support/ReActor/reactor.db`
 - Windows: `%LOCALAPPDATA%\ReActor\reactor.db`
 - Override with `REACTOR_DATA_DIR`.
+
+The `ReActor` directory and `reactor.db` filename are retained compatibility
+paths. Mellumi uses them so existing conversations and settings remain available;
+it does not move or rename the database.
 
 The database file is created with mode `0600` where the operating system
 supports it. Exports are also written `0600`.
@@ -36,6 +40,22 @@ Memory records support five kinds: `fact`, `preference`, `episode`,
 - Records include created/updated timestamps and `last_retrieved_at` can be
   maintained by future retrieval flows.
 
+### Goals and links
+
+- `goals` stores a title, optional description, status (`active`, `paused`,
+  `completed` or `archived`), optional time-zone-qualified target, and timestamps.
+- `goal_links` associates a goal with an existing task or conversation. Deleting
+  a goal removes its links; deleting a linked conversation does not remove the
+  goal.
+
+### Markdown artifacts and app settings
+
+- `artifacts` stores a title and Markdown body, capped at 512,000 UTF-8 bytes.
+- `app_settings` stores local preferences such as the assistant name, onboarding
+  state, context limits, memory inclusion, and the canonical main conversation ID.
+- Personal-store exports include conversations and messages, memories, goals
+  and links, artifacts, and app settings. Treat these JSON files as sensitive.
+
 ## API (Python)
 
 ```python
@@ -51,25 +71,32 @@ with PersonalStore() as store:
         importance=0.8,
         metadata={"source": "conversation"},
     )
+    goal = store.create_goal("Send the invoice")
+    store.link_goal(goal["id"], "conversation", conversation_id)
+    artifact = store.create_artifact("Invoice notes", "# Invoice\n\nDraft ready.")
 
     hits = store.search_memories("invoice")
     messages = store.search_conversations("remind")
     export = store.export("backup.json")  # also writes a 0600 JSON file
+    store.update_artifact(artifact["id"], title="Reviewed invoice notes")
     store.delete_memory(memory_id)
 ```
 
 Methods: `create_conversation`, `add_message`, `get_conversation`,
 `list_conversations`, `list_messages`, `delete_conversation`,
 `search_conversations`, `add_memory`, `list_memories`, `search_memories`,
-`update_memory`, `delete_memory`, `export`, `close`.
+`update_memory`, `delete_memory`, `clear_memories`, `create_goal`, `get_goal`,
+`list_goals`, `update_goal`, `link_goal`, `delete_goal`, `create_artifact`,
+`get_artifact`, `list_artifacts`, `update_artifact`, `delete_artifact`,
+`get_app_settings`, `update_app_settings`, `export`, `close`.
 
 ## Privacy, deletion and retention
 
 - Conversations and memories are local by default. Nothing is transmitted by
   this storage layer.
-- `export` is a plain JSON backup and includes non-deleted conversations and
-  all memory rows (including deleted rows' current state, if present). Treat
-  export files as sensitive.
+- `export` is a plain JSON backup and includes conversations and messages, all
+  memory rows (including deleted rows' current state, if present), goals and
+  links, artifacts, and app settings. Treat export files as sensitive.
 - Deletion is explicit. There is no automatic retention job yet; when the
   scheduler is added, `retention_until` should be enforced before inference or
   display.

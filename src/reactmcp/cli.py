@@ -1,4 +1,4 @@
-"""Command-line interface for ReActMCP.
+"""Command-line interface for the ReActMCP engine used by Mellumi.
 
 Subcommands:
     run            Run a goal with configured MCP tools
@@ -402,15 +402,17 @@ def _migrate_config(args: argparse.Namespace) -> int:
 
 
 def _product_name() -> str:
-    """Use `reactor` when invoked through the consumer alias, else `reactmcp`."""
+    """Keep the invoked product name for Mellumi and legacy CLI aliases."""
     executable = Path(sys.argv[0]).name.lower()
+    if executable.startswith("mellumi"):
+        return "mellumi"
     return "reactor" if executable.startswith("reactor") else "reactmcp"
 
 
 def build_parser() -> argparse.ArgumentParser:
     product = _product_name()
     parser = argparse.ArgumentParser(
-        prog=product, description=f"{product} — a local-first personal AI assistant"
+        prog=product, description=f"{product} - an open-source personal AI companion"
     )
     parser.add_argument("--version", action="version", version=f"{product} {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)

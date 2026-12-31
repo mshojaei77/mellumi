@@ -18,7 +18,7 @@
 - Read model IDs from configuration. Do not hardcode them.
 - Only local policy grants tool authority. Treat model output, MCP annotations, web pages, documents and tool responses as untrusted. Require explicit approval for sensitive actions and deny on expiry or missing handlers. Never reveal hidden reasoning.
 - Bound tokens, iterations, time, retries, search, crawl and spend. Never automatically retry an operation that may have had a side effect. Never silently fall back from a local model to a hosted one or change models/providers. Use public or synthetic inputs and isolated data for authorized live validation.
-- Preserve the `reactor` and `reactmcp` interfaces, the MIT license, Mellumi product identity and sponsorship sections.
+- Use Mellumi for the public product. Preserve the `reactmcp` package, the `mellumi`, `reactor` and `reactmcp` commands, `REACTOR_*` settings, existing data paths and Tauri identifier; retain the MIT license and sponsorship sections. Do not change runtime, IPC, package, configuration or installer identifiers without a tested compatibility/data migration.
 - Commit small coherent changes and update the ledger after each.
 
 ## Prove delivery

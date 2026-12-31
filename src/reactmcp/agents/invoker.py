@@ -14,7 +14,9 @@ import asyncio
 import hashlib
 import inspect
 import json
+import math
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -38,7 +40,12 @@ from reactmcp.core.errors import (
 )
 from reactmcp.core.events import EventKind, EventStatus
 from reactmcp.core.policies import PermissionEngine
-from reactmcp.core.security import wrap_untrusted_tool_output
+from reactmcp.core.security import (
+    redact_data,
+    redact_text,
+    sanitize_text,
+    wrap_untrusted_tool_output,
+)
 from reactmcp.decisions.engine import DecisionEngine
 from reactmcp.decisions.models import DecisionResult
 from reactmcp.mcp.manager import MCPManager
@@ -46,6 +53,16 @@ from reactmcp.mcp.models import ToolSpec
 from reactmcp.observability.tracer import Tracer
 
 RISK_APPROVAL_THRESHOLD = 2.0
+_APPROVAL_REDACT_KEYS = (
+    "api_key",
+    "apikey",
+    "authorization",
+    "token",
+    "secret",
+    "password",
+    "cookie",
+    "set-cookie",
+)
 
 
 @dataclass(frozen=True)
@@ -56,6 +73,13 @@ class ApprovalRequest:
     arguments: dict[str, Any]
     reason: str
     risk_score: float | None = None
+    run_id: str = ""
+    operation_fingerprint: str = ""
+    target: str = ""
+    estimated_cost_usd: float = 0.0
+    cost_known: bool = False
+    policy_revision: str = ""
+    preview_arguments: dict[str, Any] | None = None
 
 
 ApprovalHandler = Callable[[ApprovalRequest], Awaitable[bool] | bool]
@@ -72,6 +96,38 @@ def resolve_tool_cost(config: ReActMCPConfig, spec: ToolSpec) -> float:
         return float(costs["*"])
     server = config.servers.get(spec.server)
     return float(server.cost_per_call_usd) if server is not None else 0.0
+
+
+def policy_revision_for(config: ReActMCPConfig) -> str:
+    """Hash local authorization inputs without including credential values."""
+    server_policy = {
+        name: {
+            "enabled": server.enabled,
+            "transport": server.transport,
+            "trusted": server.trusted,
+            "profiles": server.profiles,
+            "tool_allowlist": server.tool_allowlist,
+            "timeout_seconds": server.timeout_seconds,
+            "max_retries": server.max_retries,
+            "cost_per_call_usd": server.cost_per_call_usd,
+            "cost_field": server.cost_field,
+        }
+        for name, server in sorted(config.servers.items())
+    }
+    payload = {
+        "policies": config.policies.model_dump(mode="json"),
+        "execution": config.execution.model_dump(mode="json"),
+        "decisions": config.decisions.model_dump(mode="json"),
+        "servers": server_policy,
+    }
+    canonical = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def risk_requires_approval(result: DecisionResult | None, *, failed: bool = False) -> bool:
@@ -100,6 +156,8 @@ class ToolInvoker:
         tracer: Tracer | None = None,
         approval_handler: ApprovalHandler | None = None,
         extra_secrets: Iterable[str] = (),
+        run_id: str | None = None,
+        policy_revision: str | None = None,
     ) -> None:
         self._config = config
         self._manager = manager
@@ -109,6 +167,8 @@ class ToolInvoker:
         self._tracer = tracer
         self._approval_handler = approval_handler
         self._extra_secrets = tuple(extra_secrets)
+        self._run_id = run_id or uuid.uuid4().hex
+        self._policy_revision = policy_revision or policy_revision_for(config)
         self._call_counts: dict[str, int] = {}
         self.tool_call_count = 0
         self.blocked_calls = 0
@@ -199,7 +259,6 @@ class ToolInvoker:
             )
 
         self._validate_arguments(spec, arguments)
-
         read_only = self._policy.is_read_only(
             spec.id, spec.name, annotation_read_only=server.trusted and spec.annotations.read_only
         )
@@ -227,7 +286,11 @@ class ToolInvoker:
 
         fingerprint = hashlib.sha256(
             json.dumps(
-                {"tool": spec.id, "arguments": arguments}, sort_keys=True, default=str
+                {"tool": spec.id, "arguments": arguments},
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
             ).encode("utf-8")
         ).hexdigest()
         previous = self._call_counts.get(fingerprint, 0)
@@ -316,24 +379,36 @@ class ToolInvoker:
                 reasons.append("risk assessment failed; requiring approval as a precaution")
 
         if reasons:
-            request = ApprovalRequest(
-                tool_id=spec.id,
-                tool_name=spec.name,
-                description=spec.description,
-                arguments=arguments,
+            request = self._make_approval_request(
+                spec,
+                arguments,
                 reason="; ".join(dict.fromkeys(reasons)),
                 risk_score=risk_score,
+                estimated_cost_usd=estimated_cost,
             )
             self._emit(
                 EventKind.APPROVAL_REQUESTED,
                 status=EventStatus.PENDING,
-                data={"tool": spec.id, "reason": request.reason, "risk_score": risk_score},
+                data={
+                    "tool": request.tool_id,
+                    "reason": request.reason,
+                    "risk_score": request.risk_score,
+                    "run_id": request.run_id,
+                    "operation_fingerprint": request.operation_fingerprint,
+                    "policy_revision": request.policy_revision,
+                },
             )
             approved = await self._approve(request)
             self._emit(
                 EventKind.APPROVAL_RESOLVED,
                 status=EventStatus.OK if approved else EventStatus.BLOCKED,
-                data={"tool": spec.id, "approved": approved},
+                data={
+                    "tool": request.tool_id,
+                    "approved": approved,
+                    "run_id": request.run_id,
+                    "operation_fingerprint": request.operation_fingerprint,
+                    "policy_revision": request.policy_revision,
+                },
             )
             if not approved:
                 self.blocked_calls += 1
@@ -397,24 +472,36 @@ class ToolInvoker:
                             reason = (
                                 "Retry may repeat a side effect after an ambiguous tool failure."
                             )
-                            request = ApprovalRequest(
-                                tool_id=spec.id,
-                                tool_name=spec.name,
-                                description=spec.description,
-                                arguments=arguments,
+                            request = self._make_approval_request(
+                                spec,
+                                arguments,
                                 reason=reason,
                                 risk_score=risk_score,
+                                estimated_cost_usd=estimated_cost,
                             )
                             self._emit(
                                 EventKind.APPROVAL_REQUESTED,
                                 status=EventStatus.PENDING,
-                                data={"tool": spec.id, "reason": reason, "risk_score": risk_score},
+                                data={
+                                    "tool": request.tool_id,
+                                    "reason": request.reason,
+                                    "risk_score": request.risk_score,
+                                    "run_id": request.run_id,
+                                    "operation_fingerprint": request.operation_fingerprint,
+                                    "policy_revision": request.policy_revision,
+                                },
                             )
                             approved = await self._approve(request)
                             self._emit(
                                 EventKind.APPROVAL_RESOLVED,
                                 status=EventStatus.OK if approved else EventStatus.BLOCKED,
-                                data={"tool": spec.id, "approved": approved},
+                                data={
+                                    "tool": request.tool_id,
+                                    "approved": approved,
+                                    "run_id": request.run_id,
+                                    "operation_fingerprint": request.operation_fingerprint,
+                                    "policy_revision": request.policy_revision,
+                                },
                             )
                             if not approved:
                                 self.blocked_calls += 1
@@ -434,12 +521,101 @@ class ToolInvoker:
                         continue
                 raise
 
+    def _make_approval_request(
+        self,
+        spec: ToolSpec,
+        arguments: dict[str, Any],
+        *,
+        reason: str,
+        risk_score: float | None,
+        estimated_cost_usd: float,
+    ) -> ApprovalRequest:
+        server = self._config.servers[spec.server]
+        costs = self._config.policies.tool_costs
+        cost_known = (
+            spec.id in costs
+            or spec.name in costs
+            or "*" in costs
+            or "cost_per_call_usd" in server.model_fields_set
+        )
+        operation = {
+            "run_id": self._run_id,
+            "tool_id": spec.id,
+            "tool_name": spec.name,
+            "target": spec.server,
+            "description": spec.description,
+            "input_schema": spec.input_schema,
+            "annotations": spec.annotations.model_dump(mode="json"),
+            "arguments": arguments,
+            "estimated_cost_usd": estimated_cost_usd,
+            "cost_known": cost_known,
+            "policy_revision": self._policy_revision,
+        }
+        operation_fingerprint = hashlib.sha256(
+            json.dumps(
+                operation,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")
+        ).hexdigest()
+        preview = redact_data(
+            arguments,
+            redact_keys=(
+                *_APPROVAL_REDACT_KEYS,
+                *self._config.observability.redact_keys,
+            ),
+            extra_secrets=self._extra_secrets,
+            max_string_chars=500,
+        )
+        if not isinstance(preview, dict):
+            preview = {"_preview": "[arguments could not be displayed safely]"}
+        preview_text = json.dumps(preview, ensure_ascii=False, separators=(",", ":"))
+        if len(preview_text.encode("utf-8")) > 12_000:
+            preview = {"_preview": "[argument preview omitted because it exceeds 12,000 bytes]"}
+
+        clean_reason, _ = sanitize_text(
+            redact_text(reason, extra_secrets=self._extra_secrets), max_chars=800
+        )
+        clean_description, _ = sanitize_text(
+            redact_text(spec.description, extra_secrets=self._extra_secrets), max_chars=800
+        )
+        clean_name, _ = sanitize_text(
+            redact_text(spec.name, extra_secrets=self._extra_secrets), max_chars=128
+        )
+        clean_tool_id, _ = sanitize_text(
+            redact_text(spec.id, extra_secrets=self._extra_secrets), max_chars=256
+        )
+        clean_target, _ = sanitize_text(
+            redact_text(spec.server, extra_secrets=self._extra_secrets), max_chars=128
+        )
+        safe_risk_score = (
+            risk_score if risk_score is not None and math.isfinite(risk_score) else None
+        )
+        return ApprovalRequest(
+            tool_id=clean_tool_id,
+            tool_name=clean_name,
+            description=clean_description,
+            arguments=arguments,
+            reason=clean_reason,
+            risk_score=safe_risk_score,
+            run_id=self._run_id,
+            operation_fingerprint=operation_fingerprint,
+            target=clean_target,
+            estimated_cost_usd=estimated_cost_usd,
+            cost_known=cost_known,
+            policy_revision=self._policy_revision,
+            preview_arguments=preview,
+        )
+
 
 __all__ = [
     "RISK_APPROVAL_THRESHOLD",
     "ApprovalHandler",
     "ApprovalRequest",
     "ToolInvoker",
+    "policy_revision_for",
     "resolve_tool_cost",
     "risk_requires_approval",
 ]

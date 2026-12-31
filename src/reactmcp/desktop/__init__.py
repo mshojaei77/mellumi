@@ -1,4 +1,4 @@
-"""Local-first ReActor desktop sidecar package."""
+"""Local-first Mellumi desktop sidecar package."""
 
 from reactmcp.desktop.backend import Backend
 from reactmcp.desktop.dispatcher import Dispatcher

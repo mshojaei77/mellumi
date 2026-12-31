@@ -11,7 +11,7 @@ Mellumi's detailed [engineering plan](engineering/PLAN.md#release-gates) defines
 | Safety | Unauthorized mutations, denied/expired approvals, schema validation, untrusted tool output, secret redaction, isolation |
 | Performance | First response latency, total task latency, input/output tokens, reported costs, unpriced calls, peak memory and package size |
 | Desktop | Real UI responsiveness, accessibility, readiness, cancellation, failure recovery, persisted history, restart/upgrade/uninstall |
- 
+
 Use independently authored public/synthetic fixtures and local mock MCP servers for reproducible regressions. Use real authorized services only in bounded opt-in tests. Compare equivalent tasks, model versions, configurations and evidence requirements; do not infer product reliability from one successful request.
 
 Report date, revision, environment, provider/model, input summary, execution IDs, evidence level, observed result, latency, usage, actual or unknown cost, redacted output evidence, failures and limitations. Separate OFFLINE PASS, LIVE PASS, DESKTOP PASS and INSTALLED PASS. Do not publish secret values, private conversations or raw credentials.

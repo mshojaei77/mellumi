@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -97,6 +99,36 @@ async def test_runner_failure_leaves_no_assistant_message(tmp_path: Path) -> Non
     messages = store.list_messages(conversation_id)
     assert [message["role"] for message in messages] == ["user"]
     assert messages[0]["content"] == "hello"
+    assert messages[0]["provenance"]["status"] == "failed"
+    store.close()
+
+
+async def test_chat_acceptance_callback_runs_after_user_turn_is_durable(
+    tmp_path: Path,
+) -> None:
+    store = PersonalStore(tmp_path / "accepted-chat.db")
+    conversation_id = store.create_conversation("Acceptance")
+    accepted_ids: list[str] = []
+
+    class AcceptanceRunner(FakeRunner):
+        async def run(self, goal: str, history: list[dict], context: str) -> str:
+            assert accepted_ids
+            assert any(
+                message["id"] == accepted_ids[0]
+                and message["role"] == "user"
+                and message["content"] == goal
+                for message in store.list_messages(conversation_id)
+            )
+            return await super().run(goal, history, context)
+
+    service = ChatService(store, AcceptanceRunner())
+    result = await service.send(
+        conversation_id,
+        "Keep this request",
+        on_accepted=accepted_ids.append,
+    )
+
+    assert accepted_ids == [result.user_message_id]
     store.close()
 
 
@@ -149,6 +181,90 @@ async def test_agent_runner_composes_context_into_prompt() -> None:
     assert runtime.prompts == ["Conversation so far:\nuser: previous\n\nUser: what next?"]
 
 
+async def test_agent_runner_forwards_approval_context_to_runtime() -> None:
+    class FakeRuntime:
+        def __init__(self) -> None:
+            self.options: dict[str, object] = {}
+
+        async def run(self, prompt: str, **kwargs: object) -> SimpleNamespace:
+            del prompt
+            self.options = kwargs
+            return SimpleNamespace(answer="approved path", status="ok")
+
+    runtime = FakeRuntime()
+    runner = AgentTurnRunner()
+    runner._runtime = runtime
+
+    async def approval_handler(_request: object) -> bool:
+        return True
+
+    reply = await runner.run_with_approval(
+        "write a report",
+        [],
+        "",
+        execution_id="execution-456",
+        approval_handler=approval_handler,
+    )
+
+    assert reply == "approved path"
+    assert runtime.options["run_id"] == "execution-456"
+    assert runtime.options["approval_handler"] is approval_handler
+
+
+async def test_chat_service_passes_execution_bound_approval_context() -> None:
+    class ApprovalRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.approval_context: tuple[str, object] | None = None
+
+        async def run_with_approval(
+            self,
+            goal: str,
+            history: list[dict[str, Any]],
+            context: str,
+            *,
+            execution_id: str,
+            approval_handler: object,
+        ) -> str:
+            self.approval_context = (execution_id, approval_handler)
+            return await self.run(goal, history, context)
+
+    store = PersonalStore(":memory:")
+    runner = ApprovalRunner()
+    service = ChatService(store, runner)
+    conversation = service.new_conversation("Approval context")
+
+    async def approval_handler(_request: object) -> bool:
+        return True
+
+    await service.send(
+        conversation,
+        "Do something",
+        execution_id="execution-123",
+        approval_handler=approval_handler,
+    )
+
+    assert runner.approval_context == ("execution-123", approval_handler)
+    store.close()
+
+
+async def test_agent_runner_closes_owned_runtime() -> None:
+    class ClosableRuntime:
+        def __init__(self) -> None:
+            self.close_calls = 0
+
+        async def aclose(self) -> None:
+            self.close_calls += 1
+
+    runtime = ClosableRuntime()
+    runner = AgentTurnRunner()
+    runner._runtime = runtime
+
+    await runner.aclose()
+
+    assert runtime.close_calls == 1
+
+
 async def test_agent_runner_raises_on_empty_answer() -> None:
     class EmptyRuntime:
         async def run(self, prompt: str, **kwargs: object) -> SimpleNamespace:
@@ -159,3 +275,80 @@ async def test_agent_runner_raises_on_empty_answer() -> None:
 
     with pytest.raises(RuntimeError, match="no answer"):
         await runner.run("hi", [], "ctx")
+
+
+async def test_agent_runner_streams_only_public_text_blocks() -> None:
+    class FakeRuntime:
+        async def run(self, prompt: str, **kwargs: Any) -> SimpleNamespace:
+            del prompt
+            observer = kwargs["observer"]
+            observer.on_llm_new_token(
+                "private reasoningvisible",
+                chunk=SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=[
+                            {"type": "reasoning", "reasoning": "private reasoning"},
+                            {"type": "text", "text": "visible"},
+                        ],
+                        tool_call_chunks=[],
+                    )
+                ),
+                run_id=UUID(int=1),
+            )
+            observer.on_llm_new_token(
+                '{"query":"private tool arguments"}',
+                chunk=SimpleNamespace(
+                    message=SimpleNamespace(
+                        content='{"query":"private tool arguments"}',
+                        tool_call_chunks=[{"args": '{"query":"private tool arguments"}'}],
+                    )
+                ),
+                run_id=UUID(int=2),
+            )
+            observer.on_llm_new_token("unstructured token", run_id=UUID(int=3))
+            return SimpleNamespace(answer="visible final answer", status="ok")
+
+    runner = AgentTurnRunner()
+    runner._runtime = FakeRuntime()
+    deltas: list[str] = []
+
+    answer = await runner.run_stream("hello", [], "ctx", on_delta=deltas.append)
+
+    assert answer == "visible final answer"
+    assert deltas == ["visible"]
+
+
+async def test_agent_runner_maps_provider_failures_without_raw_details() -> None:
+    class FailedRuntime:
+        async def run(self, prompt: str, **kwargs: Any) -> SimpleNamespace:
+            del prompt, kwargs
+            return SimpleNamespace(
+                answer="",
+                status="error",
+                error="APIConnectionError: provider body may contain a credential",
+            )
+
+    runner = AgentTurnRunner()
+    runner._runtime = FailedRuntime()
+
+    with pytest.raises(RuntimeError, match="Could not connect") as failure:
+        await runner.run_stream("hello", [], "ctx", on_delta=lambda _delta: None)
+    assert "credential" not in str(failure.value)
+
+
+async def test_agent_runner_maps_runtime_timeout_without_provider_details() -> None:
+    class TimedOutRuntime:
+        async def run(self, prompt: str, **kwargs: Any) -> SimpleNamespace:
+            del prompt, kwargs
+            return SimpleNamespace(
+                answer="",
+                status="error",
+                error="Run timed out after 300s",
+            )
+
+    runner = AgentTurnRunner()
+    runner._runtime = TimedOutRuntime()
+
+    with pytest.raises(RuntimeError, match="request timed out") as failure:
+        await runner.run_stream("hello", [], "ctx", on_delta=lambda _delta: None)
+    assert "300s" not in str(failure.value)

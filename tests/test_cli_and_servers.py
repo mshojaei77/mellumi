@@ -919,6 +919,25 @@ def _doctor_config(tmp_path: Path) -> Path:
 
 
 class TestCliDoctor:
+    @pytest.mark.parametrize(
+        ("executable", "expected"),
+        [
+            ("mellumi", "mellumi"),
+            ("reactor", "reactor"),
+            ("reactmcp", "reactmcp"),
+        ],
+    )
+    def test_parser_uses_the_invoked_compatibility_name(
+        self,
+        executable: str,
+        expected: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(cli.sys, "argv", [executable])
+        parser = cli.build_parser()
+        assert parser.prog == expected
+        assert parser.description == f"{expected} - an open-source personal AI companion"
+
     def test_doctor_json_reports_config_credentials_and_warnings(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

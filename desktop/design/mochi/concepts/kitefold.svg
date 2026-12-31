@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240" role="img" aria-labelledby="title description">
+  <title id="title">Mochi concept: Kitefold</title>
+  <desc id="description">An angular folded-paper companion with three colored planes and a short folded tail.</desc>
+  <g class="kitefold">
+    <path class="kitefold-shell" d="m120 28 68 58c7 6 9 13 6 22l-19 48-49 48c-4 4-9 4-13 0l-50-42-21-60c-3-9 0-17 7-23l71-51Z" fill="#F3EEE6" stroke="#806D97" stroke-linecap="round" stroke-linejoin="round" stroke-width="6"/>
+    <path class="kitefold-plane kitefold-plane-left" d="m120 34-1 82-66-25 67-57Z" fill="#8B79A8" stroke="#302A37" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"/>
+    <path class="kitefold-plane kitefold-plane-right" d="m119 116 69-27 4 19-19 48-53 50-1-90Z" fill="#D78867" stroke="#302A37" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"/>
+    <path class="kitefold-plane kitefold-plane-lower" d="m53 91 66 25 1 90-50-42-21-60c-1-5 0-9 4-13Z" fill="#7E9B8B" stroke="#302A37" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"/>
+    <g class="kitefold-face" fill="#302A37">
+      <ellipse cx="105" cy="126" rx="5.5" ry="7"/>
+      <ellipse cx="139" cy="126" rx="5.5" ry="7"/>
+      <path d="M115 146c4 5 10 5 14 0" fill="none" stroke="#302A37" stroke-linecap="round" stroke-width="5"/>
+    </g>
+    <path class="kitefold-tail" d="m119 198 7 17-9-3-7 7-2-18" fill="#D8C8B2" stroke="#806D97" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"/>
+  </g>
+</svg>

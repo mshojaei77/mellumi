@@ -104,12 +104,12 @@ jobs:
 
       - name: Package portable ZIP, installer, checksums and manifest
         shell: pwsh
-        run: ./scripts/package_windows_artifacts.ps1 -OutputDirectory "$env:RUNNER_TEMP\reactor-release" -RequireCleanCheckout
+        run: ./scripts/package_windows_artifacts.ps1 -OutputDirectory "$env:RUNNER_TEMP\mellumi-release" -RequireCleanCheckout
 
       - name: Install and smoke-test packaged backend
         shell: pwsh
         run: |
-          $installer = Get-ChildItem "$env:RUNNER_TEMP\reactor-release" -Filter "*_x64-setup.exe" -File |
+          $installer = Get-ChildItem "$env:RUNNER_TEMP\mellumi-release" -Filter "*_x64-setup.exe" -File |
             Select-Object -First 1
           if (-not $installer) {
             throw "The Windows x64 NSIS installer was not produced."
@@ -119,7 +119,7 @@ jobs:
       - name: Extract and smoke-test portable ZIP
         shell: pwsh
         run: |
-          $archive = Get-ChildItem "$env:RUNNER_TEMP\reactor-release" -Filter "*_x64-portable.zip" -File |
+          $archive = Get-ChildItem "$env:RUNNER_TEMP\mellumi-release" -Filter "*_x64-portable.zip" -File |
             Select-Object -First 1
           if (-not $archive) {
             throw "The Windows x64 portable ZIP was not produced."
@@ -129,7 +129,7 @@ jobs:
       - name: Upload Windows x64 build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: reactor-windows-x64-${{ github.sha }}
-          path: ${{ runner.temp }}/reactor-release
+          name: mellumi-windows-x64-${{ github.sha }}
+          path: ${{ runner.temp }}/mellumi-release
           if-no-files-found: error
           retention-days: 14

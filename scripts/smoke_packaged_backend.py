@@ -43,14 +43,14 @@ async def _request(
             return result
 
 
-async def smoke(backend_dir: Path, *, copy_bundle: bool = True) -> None:
+async def smoke(backend_dir: Path, *, copy_bundle: bool = True) -> bool:
     executable = backend_dir / "reactor-backend.exe"
     if not executable.is_file():
         raise SystemExit(f"Bundled backend executable is missing: {executable}")
     if os.name != "nt":
         raise SystemExit("This packaging smoke test requires Windows.")
 
-    with tempfile.TemporaryDirectory(prefix="ReActor 测试 ") as temp:
+    with tempfile.TemporaryDirectory(prefix="Mellumi 测试 ") as temp:
         root = Path(temp)
         if copy_bundle:
             installed_dir = (
@@ -105,6 +105,11 @@ async def smoke(backend_dir: Path, *, copy_bundle: bool = True) -> None:
             if not (data_dir / "reactor.db").is_file():
                 raise RuntimeError("backend did not create its database at the selected path")
 
+            provider = await _request(process, "provider.status", "provider-smoke")
+            credential_store_available = provider.get("credential_store_available")
+            if not isinstance(credential_store_available, bool):
+                raise RuntimeError("provider.status did not report credential-store capability")
+
             await _request(process, "system.shutdown", "shutdown-smoke")
             if process.stdin is None:
                 raise RuntimeError("backend stdin disappeared before shutdown")
@@ -114,6 +119,7 @@ async def smoke(backend_dir: Path, *, copy_bundle: bool = True) -> None:
             await asyncio.wait_for(process.wait(), timeout=10)
             if process.returncode != 0:
                 raise RuntimeError("backend did not exit cleanly")
+            return credential_store_available
         finally:
             if process.returncode is None:
                 process.kill()
@@ -138,9 +144,15 @@ def main() -> int:
         help="run the backend from the supplied directory instead of copying it",
     )
     args = parser.parse_args()
-    asyncio.run(smoke(args.backend_dir.resolve(), copy_bundle=not args.no_copy))
+    credential_store_available = asyncio.run(
+        smoke(args.backend_dir.resolve(), copy_bundle=not args.no_copy)
+    )
     print("system.hello: PASS")
     print("system.health: PASS (bundled Python; Unicode install/data paths)")
+    print(
+        "provider.status: PASS "
+        f"(OS credential store {'available' if credential_store_available else 'unavailable'})"
+    )
     return 0
 
 

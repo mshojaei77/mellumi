@@ -1,6 +1,6 @@
 # Project identity
 
-**Mellumi** — A little companion for getting things done.
+**Mellumi** — A little help. A lot of possibilities.
 
 Open-source, local-first personal AI companion with configurable models, MCP tools, personal context, research and scheduled work. Windows-first development, with a shared Python agent engine.
 

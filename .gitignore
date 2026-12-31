@@ -17,6 +17,7 @@ develop-eggs/
 # Virtual environments
 .venv/
 .env
+*.local.yaml
 venv/
 ENV/
 env/

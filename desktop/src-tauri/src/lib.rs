@@ -2,7 +2,7 @@ mod commands;
 mod models;
 mod sidecar;
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use sidecar::RpcClient;
 use tauri::{Emitter, Manager};
@@ -21,8 +21,30 @@ pub fn run() {
         Ok(None) => return,
         Err(_) => return,
     };
+    let test_webview_data_directory =
+        std::env::var_os("REACTOR_TEST_WEBVIEW_DATA_DIR").map(PathBuf::from);
+    let mut context = tauri::generate_context!();
+    if test_webview_data_directory.is_some() {
+        for window in &mut context.config_mut().app.windows {
+            window.create = false;
+        }
+    }
     tauri::Builder::default()
-        .setup(|app| {
+        .setup(move |app| {
+            if let Some(data_directory) = &test_webview_data_directory {
+                if !data_directory.is_absolute() {
+                    return Err(std::io::Error::other(
+                        "REACTOR_TEST_WEBVIEW_DATA_DIR must be an absolute path",
+                    )
+                    .into());
+                }
+                for window in &app.config().app.windows {
+                    tauri::WebviewWindowBuilder::from_config(app.handle(), window)?
+                        .data_directory(data_directory.clone())
+                        .build()?;
+                }
+            }
+
             let state = Arc::new(AppState {
                 client: tokio::sync::Mutex::new(None),
             });
@@ -82,6 +104,6 @@ pub fn run() {
             commands::rpc,
             commands::shutdown_backend
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running ReActor");
+        .run(context)
+        .expect("error while running Mellumi");
 }

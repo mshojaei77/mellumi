@@ -1,4 +1,4 @@
-"""Versioned JSON-RPC protocol for the ReActor desktop sidecar."""
+"""Versioned JSON-RPC protocol for the Mellumi desktop sidecar."""
 
 from __future__ import annotations
 
